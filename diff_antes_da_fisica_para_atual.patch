@@ -1,0 +1,2326 @@
+--- antes_fisica.fmt.js	2026-12-06 18:38:14.242938717 -0300
++++ atual.fmt.js	2026-12-06 18:38:13.614938679 -0300
+@@ -122,6 +122,7 @@
+   })();
+   // ---------- grade ----------
+   let grid,
++    HG,
+     ROOM,
+     RES,
+     REACH,
+@@ -471,7 +472,11 @@
+         }
+       if (!good) continue;
+       const ty = k === "closet" ? 6 : h > 1.3 ? 7 : 2;
+-      for (let a = x; a < x + w; a++) for (let b = z; b < z + d; b++) setT(a, b, ty);
++      for (let a = x; a < x + w; a++)
++        for (let b = z; b < z + d; b++) {
++          setT(a, b, ty);
++          HG[a * H + b] = h;
++        }
+       const f = { k, x, z, w, d, side, h, top: TOPS[k] };
+       furnMesh(f, col);
+       r.furn.push(f);
+@@ -672,6 +677,7 @@
+     level = new THREE.Group();
+     scene.add(level);
+     grid = new Uint8Array(W * H);
++    HG = new Float32Array(W * H).fill(3);
+     ROOM = new Int16Array(W * H).fill(-1);
+     RES = new Uint8Array(W * H);
+     houses = [];
+@@ -1433,6 +1439,20 @@
+   const ELF_DATA = /* ver assets/elf_data.json */ JSON_ELF_DATA;
+   const ELF_TEX = /* ver assets/elf_texture.png */ "data:...";
+   const ELF_CACHE = { geo: new Map(), mat: null };
++  // costura nas bordas: puxa cada UV um pouquinho pra dentro da face (senão o filtro pega o texel transparente vizinho e aparece uma linha vazada)
++  function insetUV(u) {
++    const o = u.slice(),
++      e = 0.35 / 128;
++    for (let t = 0; t < o.length; t += 6) {
++      const cu = (u[t] + u[t + 2] + u[t + 4]) / 3,
++        cv = (u[t + 1] + u[t + 3] + u[t + 5]) / 3;
++      for (let k = 0; k < 6; k += 2) {
++        o[t + k] += Math.sign(cu - u[t + k]) * e;
++        o[t + k + 1] += Math.sign(cv - u[t + k + 1]) * e;
++      }
++    }
++    return o;
++  }
+   function makeElf() {
+     const P = 0.035,
+       D = ELF_DATA;
+@@ -1448,10 +1468,11 @@
+       });
+       ELF_CACHE.dot = new THREE.PlaneGeometry(1, 1);
+       ELF_CACHE.dotM = new THREE.MeshBasicMaterial({ color: 0x0d0a12 });
+-      const lg = new THREE.PlaneGeometry(1, 1);
++      const lg = new THREE.BoxGeometry(1, 1, 1);
+       lg.translate(0, -0.5, 0);
+       ELF_CACHE.lid = lg;
+-      ELF_CACHE.lidM = new THREE.MeshLambertMaterial({ color: 0x3a1c10, emissive: 0x1a0c06 });
++      /* pálpebra: casca na frente, em cima e dos lados da lente */ ELF_CACHE.lidM =
++        new THREE.MeshLambertMaterial({ color: 0x3a1c10, emissive: 0x1a0c06 });
+     }
+     const fill = (key, par) =>
+       D.g[key].forEach((pt, i) => {
+@@ -1460,7 +1481,7 @@
+         if (!g) {
+           g = new THREE.BufferGeometry();
+           g.setAttribute("position", new THREE.Float32BufferAttribute(pt.p, 3));
+-          g.setAttribute("uv", new THREE.Float32BufferAttribute(pt.u, 2));
++          g.setAttribute("uv", new THREE.Float32BufferAttribute(insetUV(pt.u), 2));
+           g.computeVertexNormals();
+           ELF_CACHE.geo.set(gk, g);
+         }
+@@ -1510,8 +1531,8 @@
+         dot.scale.setScalar(TX);
+         g.add(dot);
+         const lid = new THREE.Mesh(ELF_CACHE.lid, ELF_CACHE.lidM);
+-        lid.position.set(c[0], c[1] + TX * 2, c[2] + 0.0025);
+-        lid.scale.set(TX * 4.02, 0.0001, 1);
++        lid.position.set(c[0], c[1] + TX * 2 + 0.002, c[2] - 0.0375);
++        lid.scale.set(TX * 4 + 0.005, 0.0001, 0.081);
+         head.add(lid);
+         return { g, dot, lid, c, ox: 0, oy: 0 };
+       });
+@@ -1609,11 +1630,16 @@
+       // 3) colegas: olha quem está falando, dançando ou bem perto
+       if (!tgt) {
+         let bs = 0;
+-        const peers = [];
+-        if (!me.local && !P.dead) peers.push({ x: P.x, z: P.z, w: P.where, v: MIC.level, e: P.emote });
++        const peers = [],
++          tnow = performance.now() / 1000,
++          myAct = me.local ? P.lastAct || 0 : (remotes.get(me.id) || {}).lastAct || 0;
++        if (!me.local && !P.dead)
++          peers.push({ x: P.x, z: P.z, w: P.where, v: MIC.level, e: P.emote, a: P.lastAct || 0 });
+         for (const r of remotes.values())
+           if (r.st && r.id !== me.id && !r.st.d)
+-            peers.push({ x: r.x, z: r.z, w: r.st.w, v: r.st.v || 0, e: r.st.e });
++            peers.push({ x: r.x, z: r.z, w: r.st.w, v: r.st.v || 0, e: r.st.e, a: r.lastAct || 0 });
++        for (let i = peers.length - 1; i >= 0; i--)
++          if (tnow - Math.max(peers[i].a, myAct) > 30) peers.splice(i, 1); // 30 s ninguém se mexendo: perde o interesse
+         for (const o of peers) {
+           if (o.w !== me.where) continue;
+           const d = Math.hypot(o.x - me.x, o.z - me.z);
+@@ -1798,8 +1824,8 @@
+     }
+     E.inert = { fwd, side, yr };
+     // ragdoll
+-    let R = E.rag,
+-      limp = 0;
++    let R = s.limp != null ? null : E.rag,
++      limp = s.limp || 0;
+     if (R) {
+       const tIn = now - R.t0;
+       if (tIn < R.dur) {
+@@ -1823,34 +1849,55 @@
+     }
+     const amp = limp > 0.5 ? 0 : s.run ? 1 : s.walk ? 0.65 : s.crouch && s.moving ? 0.45 : 0;
+     E.ph += dt * (s.run ? 13 : s.walk ? 8.5 : 6) * (amp ? 1 : 0);
+-    const sw = Math.sin(E.ph) * amp,
+-      bounce = Math.abs(Math.sin(E.ph)) * amp;
++    const gp = s.gph != null && amp ? s.gph * 2 * Math.PI : null,
++      sw = (gp != null ? Math.cos(gp) : Math.sin(E.ph)) * amp,
++      bounce = Math.abs(gp != null ? Math.sin(gp) : Math.sin(E.ph)) * amp;
++    E.cr = (E.cr || 0) + ((s.crouch && !limp ? 1 : 0) - (E.cr || 0)) * Math.min(1, dt * 6);
++    const cr = E.cr,
++      CA = 1.15;
++    E.pn =
++      (E.pn || 0) +
++      ((s.panic || 0) * (limp ? 0 : 1) - (E.pn || 0)) * Math.min(1, dt * (s.panic > (E.pn || 0) ? 8 : 2));
++    const pn = E.pn,
++      flee = s.run ? pn : 0,
++      nerv = s.run ? 0 : pn; // pânico cartunesco   // engatinhar: tronco deitado, mãos e joelhos no chão
+     const em = s.moving || limp ? null : s.emote,
+       et = now - (s.emoteT || 0);
+-    const Kl = lerp(260, 14, limp),
+-      Cl = lerp(24, 2.5, limp),
+-      Ka = lerp(120, 12, limp),
+-      Ca = lerp(10, 2.2, limp),
++    const lk = limp * (s.moving ? 0.15 : 0.45),
++      Kl = lerp(260, 14, lk),
++      Cl = lerp(30, 2.5, lk),
++      Ka = lerp(120, 12, lk),
++      Ca = lerp(20, 2.2, lk), // caído tentando andar: membros com força pra se mexer
+       Kb = lerp(150, 30, limp),
+-      Cb = lerp(13, 5, limp);
++      Cb = lerp(24, 5, limp);
+     // pernas
+     let l0 = sw * (s.run ? 1.15 : 0.85),
+       l1 = -sw * (s.run ? 1.15 : 0.85);
+-    if (s.crouch) {
+-      l0 += -0.95;
+-      l1 += 0.45;
++    if (cr) {
++      l0 = lerp(l0, -(CA - 0.55), cr);
++      l1 = lerp(l1, -(CA - 0.55), cr);
+     }
+     if (em === "dance") {
+       const k = Math.sin(et * 8);
+       l0 = Math.max(0, k) * -1.0;
+       l1 = Math.max(0, -k) * -1.0;
+     }
++    if (s.air) {
++      l0 = -0.85;
++      l1 = 0.45;
++    }
++    let lz0 = 0,
++      lz1 = 0;
+     if (limp) {
+-      l0 = lerp(l0, -0.35 + Math.sin(now * 3) * 0.1, limp);
+-      l1 = lerp(l1, 0.25, limp);
++      const o = Math.sin(now * 3.1),
++        q = Math.sin(now * 2.3 + 1); // caído: pernas abrindo e fechando (devagar, bem visível)
++      l0 = lerp(l0, -0.35 + q * 0.55 + (s.moving ? Math.sin(now * 7) * 0.6 : 0), limp);
++      l1 = lerp(l1, -0.35 - q * 0.55 - (s.moving ? Math.sin(now * 7) * 0.6 : 0), limp);
++      lz0 = -(0.3 + o * 0.35) * limp;
++      lz1 = (0.3 + o * 0.35) * limp;
+     }
+-    E.legs[0].rotation.x = spr(E, "l0", l0, Kl, Cl, dt);
+-    E.legs[1].rotation.x = spr(E, "l1", l1, Kl, Cl, dt);
++    E.legs[0].rotation.set(spr(E, "l0", l0, Kl, Cl, dt), 0, spr(E, "lz0", lz0, Kl, Cl, dt));
++    E.legs[1].rotation.set(spr(E, "l1", l1, Kl, Cl, dt), 0, spr(E, "lz1", lz1, Kl, Cl, dt));
+     // braços: com peso — atrasam quando você arranca, para ou vira
+     const inA = Math.max(-0.7, Math.min(0.7, fwd * 0.02)),
+       inZ = Math.max(-0.5, Math.min(0.5, -side * 0.015 - yr * 0.04));
+@@ -1866,18 +1913,38 @@
+         x = -1.05 + Math.sin(now * 2) * 0.03 + (amp ? Math.sin(E.ph * 2) * 0.08 : 0);
+         z = -sd * 0.12;
+       } else if (s.run) {
+-        x = (i ? sw : -sw) * 1.6 + 0.45;
++        x = (i ? -sw : sw) * 1.35 - 0.05;
+         z = sd * (0.35 + 0.2 * Math.sin(E.ph * 2 + i));
+       } else {
+-        x = (i ? sw : -sw) * 1.15;
++        x = (i ? -sw : sw) * 1.05 - 0.05;
+         z = sd * (0.04 + 0.03 * Math.sin(now * 1.3 + sd));
+       }
+-      if (limp) {
+-        x = lerp(x, -1.9 + Math.sin(now * 7 + i * 2) * 0.5, limp);
+-        z = lerp(z, sd * (0.9 + Math.sin(now * 5 + i) * 0.3), limp);
+-      }
+-      a.rotation.x = spr(E, "a" + i, x + inA, Ka, Ca, dt);
+-      a.rotation.z = spr(E, "z" + i, z + inZ * sd, Ka, Ca, dt);
++      if (flee && !s.carry) {
++        x = lerp(x, -2.7 + Math.sin(now * 17 + i * Math.PI) * 1.0, flee);
++        z = lerp(z, sd * (0.55 + Math.sin(now * 13 + i * 2) * 0.35), flee);
++      } // fugindo: braços balançando por cima da cabeça
++      if (nerv && !s.carry && !cr) {
++        x = lerp(x, -1.25 + Math.sin(now * 31 + i) * 0.06, nerv);
++        z = lerp(z, -sd * 0.18 + Math.sin(now * 27 + i * 3) * 0.05, nerv);
++      } // nervoso: mãos juntas no peito, tremendo
++      if (s.air && !s.carry) {
++        x = -2.3 + Math.sin(now * 9 + i) * 0.2;
++        z = sd * 0.5;
++      }
++      if (cr && !s.carry) {
++        x = lerp(x, -(CA + 0.15), cr);
++        z = lerp(z, sd * 0.12, cr);
++      }
++      if (limp && s.moving) {
++        x = -2.75 + Math.sin(now * 6 + i * Math.PI) * 0.75;
++        z = sd * (0.35 + Math.sin(now * 6 + i * Math.PI) * 0.25);
++      } // se arrastando: braços puxando o chão
++      else if (limp) {
++        const o = Math.sin(now * 3.4 + i * 0.6);
++        x = lerp(x, -1.5 + Math.sin(now * 2.6 + i * 2) * 0.7, limp);
++        z = lerp(z, sd * (1.05 + o * 0.8), limp);
++      } // caído: braços abrindo e fechando
++      a.rotation.set(spr(E, "a" + i, x + inA, Ka, Ca, dt), 0, spr(E, "z" + i, z + inZ * sd, Ka, Ca, dt));
+     });
+     E.hold.visible = !!s.carry;
+     if (s.carry) E.holdM.color.setHex(s.carry);
+@@ -1905,9 +1972,12 @@
+     // corpo
+     const pk = Math.max(0, 1 - (now - E.pick) / 0.45),
+       pickLean = Math.sin(Math.PI * pk) * 0.75;
+-    let lean = (s.run ? 0.28 : 0) + (s.crouch ? 0.35 : 0) + pickLean - (s.carry && amp ? 0.06 : 0),
+-      roll = Math.sin(E.ph) * amp * (s.run ? 0.09 : 0.15) * (s.carry ? 1.5 : 1),
+-      by = (s.crouch ? -4 : 0) + bounce * (s.run ? 2.4 : 1.7) + (amp ? 0 : Math.sin(now * 2) * 0.12);
++    let lean =
++        (s.run ? 0.1 : 0) + flee * 0.22 + nerv * 0.12 + CA * cr + pickLean - (s.carry && amp ? 0.06 : 0),
++      roll = Math.sin(E.ph) * amp * (s.run ? 0.05 : 0.07) * (s.carry ? 1.5 : 1),
++      by =
++        bounce * (s.run ? 2.4 : 1.7) * (1 - cr * 0.7) * (1 + flee * 0.9) +
++        (amp ? 0 : Math.sin(now * 2) * 0.12);
+     if (em === "dance") {
+       by = Math.abs(Math.sin(et * 8)) * 2.6;
+       roll = Math.sin(et * 4) * 0.24;
+@@ -1916,8 +1986,8 @@
+     if (em === "point") lean = 0.12;
+     const hurt = now - s.hurtT < 0.45;
+     if (hurt && !limp) roll += Math.sin(now * 45) * 0.2;
+-    lean += Math.max(-0.3, Math.min(0.3, -fwd * 0.007));
+-    roll += Math.max(-0.25, Math.min(0.25, side * 0.006 + yr * 0.02));
++    lean += Math.max(-0.18, Math.min(0.18, -fwd * 0.004));
++    roll += Math.max(-0.12, Math.min(0.12, side * 0.003 + yr * 0.01));
+     const bp = spr(E, "bp", lean * (1 - limp), Kb, Cb, dt),
+       br2 = spr(E, "br", roll * (1 - limp), Kb, Cb, dt);
+     _qa.setFromEuler(_eu.set(bp, 0, br2));
+@@ -1928,8 +1998,8 @@
+       _q.setFromAxisAngle(_ax.set(lz, 0, -lx).normalize(), R.a);
+       E.body.quaternion.copy(_q).multiply(_qa);
+     } else E.body.quaternion.copy(_qa);
+-    sm(E.body.position, "y", (by * (1 - limp) - limp * 0.6) * P, f * 1.4);
+-    if (R) E.body.position.y += Math.sin(R.a) * 0.2;
++    E.bpy = (E.bpy || 0) + ((by * (1 - limp) - limp * 0.6) * P - (E.bpy || 0)) * Math.min(1, f * 1.4);
++    E.body.position.set(0, E.bpy + (R ? Math.sin(R.a) * 0.2 : 0) + 0.11 * cr, -0.36 * cr);
+     const sq = hurt ? 0.88 : 1 + Math.cos(E.ph * 2) * amp * 0.045;
+     E.body.scale.set(1 / Math.sqrt(sq), sq, 1 / Math.sqrt(sq));
+     // cabeça: segue a câmera + balanço com mola (bobblehead)
+@@ -1937,32 +2007,1571 @@
+       E,
+       "hp",
+       (em === "dance" ? Math.sin(et * 8) * 0.18 : 0) +
+-        Math.max(-0.3, Math.min(0.3, fwd * 0.006)) +
++        Math.max(-0.15, Math.min(0.15, fwd * 0.003)) +
+         (limp ? Math.sin(now * 4) * 0.3 : 0),
+       lerp(110, 15, limp),
+-      lerp(9, 2.5, limp),
++      lerp(20, 2.5, limp),
+       dt,
+     );
+     const hr0 = spr(
+       E,
+       "hr",
+-      -roll * 0.7 + Math.sin(E.ph * 2) * amp * 0.06 + Math.sin(now * 0.9) * 0.02,
++      -roll * 0.5 + Math.sin(now * 0.9) * 0.015,
+       lerp(110, 15, limp),
+-      lerp(9, 2.5, limp),
++      lerp(20, 2.5, limp),
+       dt,
+     );
+-    E.head.rotation.y = s.headYaw * (1 - limp);
+-    E.head.rotation.x = s.headPitch * (1 - limp) + Math.max(-0.7, Math.min(0.7, hp0));
++    E.head.rotation.y =
++      s.headYaw * (1 - limp) +
++      flee *
++        (Math.max(0, Math.sin(now * 2.3)) ** 3 * 1.1 * (Math.sin(now * 0.7) > 0 ? 1 : -1) +
++          Math.sin(now * 23) * 0.05) +
++      nerv * Math.sin(now * 29) * 0.04;
++    E.head.rotation.x = s.headPitch * (1 - limp) - CA * 0.85 * cr + Math.max(-0.7, Math.min(0.7, hp0));
+     E.head.rotation.z = Math.max(-0.6, Math.min(0.6, hr0));
+     // gorro mole
+     const tX =
+       -amp * (s.run ? 0.5 : 0.22) - lean * 0.4 + (em === "dance" ? Math.sin(et * 8) * 0.3 : 0) - limp * 0.4;
+     E.hv += ((tX - E.hx) * 55 - E.hv * 5) * dt - Math.sin(E.ph * 2) * amp * dt * 22 - fwd * dt * 0.6;
+     E.hx = Math.max(-1.1, Math.min(0.8, E.hx + E.hv * dt));
+-    E.hat.rotation.x = E.hx;
++    E.hat.rotation.x = 0;
+     E.hzv += ((-roll * 1.4 - E.hz) * 45 - E.hzv * 4) * dt + yr * dt * 1.2;
+     E.hz = Math.max(-0.8, Math.min(0.8, E.hz + E.hzv * dt));
+-    E.hat.rotation.z = E.hz;
++    E.hat.rotation.z = 0;
++  }
++  // ---------- collider principal (gameplay): um cone, mais estreito embaixo ----------
++  // É a ÚNICA coisa do corpo que bloqueia o movimento. O corpo visual pode atravessar um pouco as coisas.
++  const CONE = { h: 0.95, r0: 0.14, r1: 0.26, pp: 0.44 }; // altura, raio na base, raio no topo, distância mínima entre dois cones
++  const coneR = (y) => CONE.r0 + (CONE.r1 - CONE.r0) * Math.max(0, Math.min(1, y / CONE.h));
++  // devolve a maior penetração do cone na grade (com a normal pra fora), ou null
++  function conePen(x, z, yb) {
++    let best = null;
++    const a0 = Math.floor((x - CONE.r1) / C),
++      a1 = Math.floor((x + CONE.r1) / C),
++      b0 = Math.floor((z - CONE.r1) / C),
++      b1 = Math.floor((z + CONE.r1) / C);
++    for (let a = a0; a <= a1; a++)
++      for (let b = b0; b <= b1; b++) {
++        const top = cellTop(a, b);
++        if (top < 0 || top <= yb + 0.02) continue;
++        const r = coneR(Math.min(top - yb, CONE.h)),
++          cx = Math.max(a * C, Math.min(x, (a + 1) * C)),
++          cz = Math.max(b * C, Math.min(z, (b + 1) * C)),
++          dx = x - cx,
++          dz = z - cz,
++          d = Math.hypot(dx, dz);
++        if (d >= r) continue;
++        let nx, nz, pen;
++        if (d > 1e-6) {
++          nx = dx / d;
++          nz = dz / d;
++          pen = r - d;
++        } else {
++          // centro dentro da célula: sai pelo lado mais perto
++          const o = [
++            [x - a * C, -1, 0],
++            [(a + 1) * C - x, 1, 0],
++            [z - b * C, 0, -1],
++            [(b + 1) * C - z, 0, 1],
++          ].sort((p, q) => p[0] - q[0])[0];
++          nx = o[1];
++          nz = o[2];
++          pen = o[0] + r;
++        }
++        if (!best || pen > best.pen) best = { nx, nz, pen };
++      }
++    return best;
++  }
++  function coneFree(x, z, yb) {
++    return !conePen(x, z, yb || 0);
++  }
++  // move o cone em passos pequenos, desliza nas paredes; devolve a normal do maior bloqueio (pra medir trombada)
++  function coneMove(e, dx, dz, yb) {
++    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.06));
++    let hit = null;
++    for (let i = 0; i < n; i++) {
++      e.x += dx / n;
++      e.z += dz / n;
++      for (let it = 0; it < 4; it++) {
++        const p = conePen(e.x, e.z, yb);
++        if (!p) break;
++        e.x += p.nx * (p.pen + 1e-4);
++        e.z += p.nz * (p.pen + 1e-4);
++        if (!hit || p.pen > hit.pen) hit = { nx: p.nx, nz: p.nz, pen: p.pen };
++      }
++    }
++    return hit;
++  }
++  function coneFreeNear(x, z) {
++    for (let k = 0; k < 60; k++) {
++      const a = k * 2.4,
++        d = k * 0.05,
++        px = x + Math.cos(a) * d,
++        pz = z + Math.sin(a) * d;
++      if (coneFree(px, pz)) return [px, pz];
++    }
++    return [x, z];
++  }
++  // ---------- corpo físico: rig de partículas (PBD) dirigido pela pose animada ----------
++  // A animação diz o que o elfo QUER fazer (pose-alvo); a simulação decide onde o corpo realmente fica.
++  // Cada elfo na tela tem um rig: o seu é a autoridade (decide quedas); o dos outros é cosmético (só reage ao toque).
++  // Estados lógicos, separados da física: normal · instavel · caindo · ragdoll · recuperando
++  const RIGDEF = [
++    // nome, osso, ponto no osso, raio, massa (kg), classe (0 tronco, 1 cabeça, 2 mão, 3 pé)
++    ["quadrilD", "legR", [0, 0, 0], 0.09, 2, 0],
++    ["quadrilE", "legL", [0, 0, 0], 0.09, 2, 0],
++    ["ombroD", "armR", [0, 0, 0], 0.09, 1.5, 0],
++    ["ombroE", "armL", [0, 0, 0], 0.09, 1.5, 0],
++    ["barriga", "torso", [0, 0.1, 0.08], 0.13, 3, 0],
++    ["pescoço", "torso", [0, 0.28, 0], 0.1, 1.5, 0],
++    ["cabeça", "head", [0, 0.21, -0.02], 0.31, 2, 1],
++    ["mãoD", "armR", [-0.05, -0.27, 0], 0.07, 0.6, 2],
++    ["mãoE", "armL", [0.05, -0.27, 0], 0.07, 0.6, 2],
++    ["péD", "legR", [0, -0.15, 0.03], 0.07, 1, 3],
++    ["péE", "legL", [0, -0.15, 0.03], 0.07, 1, 3],
++  ];
++  // músculos (1/s) por classe [tronco, cabeça, mão, pé]: w puxa pra pose no mundo, l é o tônus das juntas (pose relativa ao tronco).
++  // Cabeça e mãos ficam moles de propósito: é isso que deixa elas baterem, escorregarem e voltarem com graça.
++  const DRIVE = {
++    normal: { w: [32, 20, 22, 30], l: [0, 0, 0, 0] },
++    instavel: { w: [9, 0, 0, 22], l: [0, 12, 8, 6] },
++    caindo: { w: [0, 0, 0, 0], l: [0, 7, 12, 10] },
++    ragdoll: { w: [0, 0, 0, 0], l: [0, 3.5, 12, 10] },
++    recuperando: { w: [32, 13, 9, 30], l: [0, 8, 6, 6] },
++  };
++  const DAMP = { normal: [14, 13, 11, 14], instavel: [6, 7, 6, 8], recuperando: [8, 8, 7, 8] }; // amortecimento relativo ao alvo (1/s)
++  // esbarrar depende só da velocidade: abaixo de LEVE é só visual; até QUEDA desequilibra proporcionalmente; acima disso cai
++  const RIGLIM = { leve: 1.5, queda: 3.5, quedaCorpo: 4 };
++  const RAGST = { caindo: 1, ragdoll: 1, recuperando: 1 };
++  const _ra = new THREE.Vector3(),
++    _rb = new THREE.Vector3(),
++    _rc = new THREE.Vector3(),
++    _rd = new THREE.Vector3(),
++    _re = new THREE.Vector3(),
++    _rq = new THREE.Quaternion(),
++    _rq2 = new THREE.Quaternion(),
++    _rm = new THREE.Matrix4(),
++    _rm2 = new THREE.Matrix4(),
++    _rm3 = new THREE.Matrix4(),
++    _rone = new THREE.Vector3(1, 1, 1),
++    _rY = new THREE.Vector3(0, 1, 0),
++    _reu = new THREE.Euler(),
++    _rZero = new THREE.Vector3();
++  const RIG_SH = (function () {
++    const D = ELF_DATA.piv,
++      ps = RIGDEF.map(([n, g, o]) => {
++        const pv = D[g];
++        return new THREE.Vector3(pv[0] + o[0], pv[1] + o[1], pv[2] + o[2]);
++      });
++    const cons = [],
++      C2 = (a, b, k) => cons.push([a, b, ps[a].distanceTo(ps[b]), k]);
++    for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) C2(i, j, 1); // tronco: 6 pontos rígidos (não planares)
++    C2(6, 5, 1);
++    C2(6, 2, 0.25);
++    C2(6, 3, 0.25); // pescoço: comprimento fixo, dobra mole
++    C2(7, 2, 1);
++    C2(8, 3, 1);
++    C2(9, 0, 0.35);
++    C2(10, 1, 0.35); // braços e pernas: um segmento cada (como o modelo)
++    const dir = (a, b) => new THREE.Vector3().subVectors(ps[b], ps[a]).normalize();
++    return { rest: ps, cons, rl: [dir(0, 9), dir(1, 10)], ra: [dir(2, 7), dir(3, 8)], rh: dir(5, 6) };
++  })();
++  const RIGS = new Set();
++  let _vr = 12345;
++  const vrand = () => {
++    _vr = (_vr * 1103515245 + 12345) % 2147483648;
++    return _vr / 2147483648;
++  }; // aleatório só do visual (não mexe no sorteio do jogo)
++  function makeRig() {
++    const R = {
++      st: "normal",
++      t: 0,
++      kW: [0, 0, 0, 0],
++      kL: [0, 0, 0, 0],
++      dm: [0, 0, 0, 0],
++      imp: 0,
++      impN: new THREE.Vector3(),
++      impMax: 0,
++      cts: [],
++      obs: [],
++      others: [],
++      rv: new THREE.Vector3(),
++      lr: null,
++      area: -9,
++      ragMin: 0,
++      failed: false,
++      willFail: false,
++      tilt: 0,
++      gB: 0,
++      gF: 0,
++      stillT: 0,
++      camW: 0,
++      cq: new THREE.Quaternion(),
++      dbg: false,
++      tp: false,
++      steps: 0,
++      hy: 0,
++      wobT: 0.5,
++      sev: 0,
++      sp: 0,
++      Q: new THREE.Quaternion(),
++      O: new THREE.Vector3(),
++      hip: new THREE.Vector3(),
++      up: new THREE.Vector3(0, 1, 0),
++      fw: new THREE.Vector3(0, 0, 1),
++      rt: new THREE.Vector3(1, 0, 0),
++      log: [],
++      hk: { p: 0, pv: 0, y: 0, yv: 0, r: 0, rv: 0 },
++      ho: { y: 0, r: 0, p: 0 },
++      ev: [],
++      who: "?",
++      reach: [0, 0],
++      rp: [new THREE.Vector3(), new THREE.Vector3()],
++      touch: [0, 0],
++      remote: false,
++    };
++    R.ps = RIGDEF.map(([n, g, o, r, m, cl], i) => ({
++      n,
++      g,
++      o: new THREE.Vector3(...o),
++      r,
++      w: 1 / m,
++      cl,
++      rest: RIG_SH.rest[i],
++      x: new THREE.Vector3(),
++      p: new THREE.Vector3(),
++      v: new THREE.Vector3(),
++      tW: new THREE.Vector3(),
++      tW0: new THREE.Vector3(),
++      tI: new THREE.Vector3(),
++      tL: new THREE.Vector3(),
++      loc: new THREE.Vector3(),
++      ct: 0,
++      gnd: 0,
++    }));
++    R.cons = RIG_SH.cons.map(([a, b, L, k]) => ({ a: R.ps[a], b: R.ps[b], L, k }));
++    R.legC = R.cons.findIndex((c) => c.a === R.ps[9]);
++    for (const c of R.cons)
++      if (c.a === R.ps[9] || c.a === R.ps[10]) {
++        c.one = 1;
++        c.R = R;
++      }
++    RIGS.add(R);
++    return R;
++  }
++  const RIG = makeRig();
++  RIG.who = "você";
++  function rigAnchor(E, g) {
++    switch (g) {
++      case "legR":
++        return E.legs[0].matrix;
++      case "legL":
++        return E.legs[1].matrix;
++      case "torso":
++        return E.torso.matrix;
++      case "head":
++        return E.head.matrix;
++      case "armR":
++        return _rm3.multiplyMatrices(E.torso.matrix, E.arms[0][0].matrix);
++      default:
++        return _rm3.multiplyMatrices(E.torso.matrix, E.arms[1][0].matrix);
++    }
++  }
++  // pose-alvo: onde cada ponto do corpo estaria se só a animação mandasse
++  function rigTargets(R, E) {
++    for (const o of [E.root, E.body, E.torso, E.head, E.legs[0], E.legs[1], E.arms[0][0], E.arms[1][0]])
++      o.updateMatrix();
++    _rm.multiplyMatrices(E.root.matrix, E.body.matrix);
++    for (const p of R.ps) {
++      p.loc.copy(p.o).applyMatrix4(rigAnchor(E, p.g));
++      p.tW.copy(p.loc).applyMatrix4(_rm);
++    }
++    if (E.eye) {
++      R.eyeT = R.eyeT || new THREE.Vector3();
++      R.eyeT.copy(E.eye.position).applyMatrix4(E.head.matrix).applyMatrix4(_rm);
++    }
++  }
++  // referencial do tronco a partir das partículas (quadril, ombros, pescoço)
++  function rigFrame(R) {
++    const p = R.ps;
++    R.hip.addVectors(p[0].x, p[1].x).multiplyScalar(0.5);
++    R.up.subVectors(p[5].x, R.hip).normalize();
++    R.rt.subVectors(p[3].x, p[2].x);
++    R.rt.addScaledVector(R.up, -R.rt.dot(R.up)).normalize();
++    R.fw.crossVectors(R.rt, R.up);
++    _rm2.makeBasis(R.rt, R.up, R.fw);
++    R.Q.setFromRotationMatrix(_rm2);
++    R.O.copy(R.hip).sub(_rb.set(0, 0.228, 0).applyQuaternion(R.Q));
++    R.tilt = Math.acos(Math.max(-1, Math.min(1, R.up.y)));
++  }
++  function rigReset(R) {
++    for (const p of R.ps) {
++      p.x.copy(p.tW);
++      p.p.copy(p.tW);
++      p.v.set(0, 0, 0);
++      p.tW0.copy(p.tW);
++    }
++    if (R.ft) for (const f of R.ft) f.ok = false;
++    const k = R.hk;
++    k.p = k.pv = k.y = k.yv = k.r = k.rv = 0;
++    R.reach[0] = R.reach[1] = 0;
++  }
++  function floorAt(x, z, area) {
++    if (area < 0)
++      for (const h of houses) if (x > h.x + 2 && x < h.x + 8 && z > h.pz0 && z < h.pz1) return 0.3;
++    return 0;
++  }
++  const WALK = { 0: 1, 3: 1, 4: 1 };
++  function cellTop(a, b) {
++    if (a < 0 || b < 0 || a >= W || b >= H) return 9;
++    const t = grid[a * H + b];
++    if (WALK[t]) return -1;
++    return t === 2 || t === 6 || t === 7 ? HG[a * H + b] : 9;
++  }
++  // cabeça: batida com componente de lado faz virar, de frente faz jogar pra trás (molas próprias, por cima da pose)
++  function headKick(R, nx, nz, s) {
++    const k = R.hk,
++      side = nx * R.rt.x + nz * R.rt.z,
++      front = nx * R.fw.x + nz * R.fw.z;
++    s = Math.min(s, 4);
++    k.yv += side * s * 2.4 + (vrand() - 0.5) * s * Math.max(0, -front) * 2.2;
++    k.rv -= side * s * 1.8 + (vrand() - 0.5) * s * Math.max(0, -front);
++    k.pv += -front * s * 3;
++  }
++  // contato: empurra pra fora, mede a velocidade relativa na normal (impacto) e aplica atrito
++  function rigContact(R, p, nx, ny, nz, d, h, vo, soft) {
++    const v0 = p.v0 || _rZero,
++      vx = v0.x - (vo ? vo.x : 0),
++      vy = v0.y - (vo ? vo.y || 0 : 0),
++      vz = v0.z - (vo ? vo.z : 0),
++      vn = vx * nx + vy * ny + vz * nz; // velocidade que o ponto trazia (não o puxão do músculo)
++    if (soft) d *= 0.5;
++    p.x.x += nx * d;
++    p.x.y += ny * d;
++    p.x.z += nz * d;
++    p.ct = 1;
++    const mu =
++      ny > 0.55
++        ? RAGST[R.st] && R.st !== "recuperando"
++          ? R.drag && p.cl >= 2
++            ? 0.08
++            : 0.55
++          : 0
++        : p.cl === 2
++          ? 0.3
++          : p.cl === 1
++            ? 0.15
++            : 0; // mãos e cabeça "arrastam" na parede
++    if (ny > 0.55) p.gnd = 1;
++    if (mu) {
++      const tx = p.x.x - p.p.x,
++        ty = ny > 0.55 ? 0 : p.x.y - p.p.y,
++        tz = p.x.z - p.p.z,
++        tn = tx * nx + ty * ny + tz * nz;
++      p.x.x -= (tx - tn * nx) * mu;
++      if (ny <= 0.55) p.x.y -= (ty - tn * ny) * mu;
++      p.x.z -= (tz - tn * nz) * mu;
++    }
++    let imp = -vn * (vo ? 0.65 : 1);
++    if (!vo && !RAGST[R.st]) imp = Math.min(imp, R.rv.length() * 1.1 + 0.5); // parede/móvel: o tranco é a sua velocidade, não o balanço do braço
++    if (imp > 0.5 && p.cl === 1 && Math.abs(ny) < 0.7 && !p.kk) {
++      p.kk = 1;
++      headKick(R, nx, nz, imp * 0.8);
++    }
++    if (p.cl < 2 && imp > R.imp) {
++      R.imp = imp;
++      R.impN.set(nx, ny, nz);
++    }
++    if (R.dbg && R.cts.length < 60)
++      R.cts.push(p.x.x - nx * p.r, p.x.y - ny * p.r, p.x.z - nz * p.r, nx, ny, nz);
++  }
++  function rigCollide(R, p, h) {
++    const r = p.r;
++    p.ct = 0;
++    p.gnd = 0;
++    const fy = floorAt(p.x.x, p.x.z, R.area);
++    if (p.x.y < fy + r) rigContact(R, p, 0, 1, 0, fy + r - p.x.y, h);
++    const a0 = Math.floor((p.x.x - r) / C),
++      a1 = Math.floor((p.x.x + r) / C),
++      b0 = Math.floor((p.x.z - r) / C),
++      b1 = Math.floor((p.x.z + r) / C);
++    for (let a = a0; a <= a1; a++)
++      for (let b = b0; b <= b1; b++) {
++        const top = cellTop(a, b);
++        if (top < 0 || p.x.y - r >= top) continue;
++        const x = p.x.x,
++          y = p.x.y,
++          z = p.x.z,
++          cx = Math.max(a * C, Math.min(x, (a + 1) * C)),
++          cy = Math.max(0, Math.min(y, top)),
++          cz = Math.max(b * C, Math.min(z, (b + 1) * C));
++        const dx = x - cx,
++          dy = y - cy,
++          dz = z - cz,
++          d2 = dx * dx + dy * dy + dz * dz;
++        if (d2 >= r * r) continue;
++        if (d2 > 1e-10) {
++          const d = Math.sqrt(d2);
++          rigContact(R, p, dx / d, dy / d, dz / d, r - d, h);
++          continue;
++        }
++        const opts = [
++          [x - a * C + r, -1, 0, 0, a - 1, b],
++          [(a + 1) * C - x + r, 1, 0, 0, a + 1, b],
++          [z - b * C + r, 0, 0, -1, a, b - 1],
++          [(b + 1) * C - z + r, 0, 0, 1, a, b + 1],
++          [top - y + r, 0, 1, 0, -1, -1],
++        ];
++        let best = null;
++        for (const o of opts) {
++          if (o[4] >= 0 && cellTop(o[4], o[5]) > y) continue;
++          if (!best || o[0] < best[0]) best = o;
++        }
++        if (best) rigContact(R, p, best[1], best[2], best[3], best[0], h);
++      }
++    for (const o of R.obs) {
++      const cy = Math.max(o.y0, Math.min(p.x.y, o.y1)),
++        dx = p.x.x - o.x,
++        dy = p.x.y - cy,
++        dz = p.x.z - o.z,
++        rr = r + o.r,
++        d2 = dx * dx + dy * dy + dz * dz;
++      if (d2 >= rr * rr) continue;
++      const d = Math.max(1e-5, Math.sqrt(d2));
++      rigContact(R, p, dx / d, dy / d, dz / d, rr - d, h, o.v);
++    }
++    // corpo dos outros elfos: esfera com esfera, os dois lados cedem um pouco
++    for (const O of R.others)
++      for (const q of O.ps) {
++        const rr = r + q.r,
++          dx = p.x.x - q.x.x,
++          dy = p.x.y - q.x.y,
++          dz = p.x.z - q.x.z,
++          d2 = dx * dx + dy * dy + dz * dz;
++        if (d2 >= rr * rr) continue;
++        const d = Math.max(1e-5, Math.sqrt(d2)),
++          pen = rr - d;
++        rigContact(R, p, dx / d, dy / d, dz / d, pen, h, q.v, true);
++      }
++  }
++  function rigSolve(c) {
++    const a = c.a.x,
++      b = c.b.x;
++    _ra.subVectors(b, a);
++    const d = _ra.length();
++    if (d < 1e-6) return;
++    if (c.one && c.R && !RAGST[c.R.st]) {
++      a.addScaledVector(_ra, ((d - c.L) / d) * c.k);
++      return;
++    } // de pé: a perna mexe só o pé, não puxa o quadril (sem entortar o corpo)
++    const w = c.a.w + c.b.w,
++      e = ((d - c.L) / d / w) * c.k;
++    a.addScaledVector(_ra, e * c.a.w);
++    b.addScaledVector(_ra, -e * c.b.w);
++  }
++  function rigStep(R, h) {
++    const ps = R.ps,
++      rag = !!RAGST[R.st] && R.st !== "recuperando";
++    if (R.remote && R.fd && (R.st === "caindo" || R.st === "ragdoll") && R.tilt < 1.25)
++      for (const p of ps)
++        if (p.cl < 2 && p.rest.y > 0.4) {
++          p.v.x += R.fd[0] * 7 * h;
++          p.v.z += R.fd[1] * 7 * h;
++        } // cópia do corpo de outro jogador: garante que ele tombe pro lado certo
++    for (const p of ps) {
++      p.p.copy(p.x);
++      p.v.y -= 9.8 * h;
++      p.v0 = p.v0 || new THREE.Vector3();
++      p.v0.copy(p.v);
++      p.x.addScaledVector(p.v, h);
++    }
++    for (const p of ps) {
++      const kl = R.kL[p.cl],
++        kw = R.kW[p.cl];
++      if (kl > 0) p.x.lerp(p.tL, 1 - Math.exp(-kl * h));
++      if (kw > 0) p.x.lerp(p.tI, 1 - Math.exp(-kw * h));
++    }
++    for (let it = 0; it < 3; it++) for (const c of R.cons) rigSolve(c);
++    if (R.phys) for (const p of ps) rigCollide(R, p, h);
++    else
++      for (const p of ps) {
++        p.ct = p.gnd = 0;
++        const fy = floorAt(p.x.x, p.x.z, R.area) + p.r;
++        if (p.x.y < fy) p.x.y = fy;
++      } // em pé: sem colisão (só não afunda no chão)
++    for (let it = 0; it < 2; it++) for (const c of R.cons) if (c.k === 1) rigSolve(c); // reforça os ossos depois das colisões
++    for (let i = 0; i < 2; i++) {
++      const c = R.cons[R.legC + i];
++      _ra.subVectors(c.a.x, c.b.x);
++      const d = _ra.length(),
++        mx = c.L * 1.3;
++      if (d > mx) c.a.x.addScaledVector(_ra, -(d - mx) / d);
++      else if (d < c.L * 0.97 && !RAGST[R.st]) {
++        const dy = c.b.x.y - c.a.x.y,
++          hz = Math.sqrt(Math.max(0, (c.L * 0.97) ** 2 - dy * dy));
++        let hx = c.a.x.x - c.b.x.x,
++          hz2 = c.a.x.z - c.b.x.z,
++          hl = Math.hypot(hx, hz2);
++        if (hl < 1e-3) {
++          hx = -R.fw.x;
++          hz2 = -R.fw.z;
++          hl = Math.hypot(hx, hz2) || 1;
++        }
++        if (hl < hz) {
++          c.a.x.x = c.b.x.x + (hx / hl) * hz;
++          c.a.x.z = c.b.x.z + (hz2 / hl) * hz;
++        }
++      }
++    } // perna: estica até 30%; se o peso desce, ela inclina (topo pra frente) em vez de encolher   // perna: estica no máximo 30%
++    const mx = R.st === "recuperando" ? 1.3 : 14;
++    for (const p of ps) {
++      p.v.subVectors(p.x, p.p).divideScalar(h);
++      if (rag) p.v.multiplyScalar(Math.exp(-1.6 * h));
++      else p.v.lerp(p.vT, 1 - Math.exp(-R.dm[p.cl] * h)); // amortece em relação ao movimento do próprio alvo (pé plantado fica parado)
++      const s = p.v.length();
++      if (s > mx) p.v.multiplyScalar(mx / s);
++    }
++  }
++  function rigDrives(R) {
++    const D = DRIVE[R.st],
++      N = DRIVE.normal,
++      dm = DAMP[R.st] || DAMP.normal;
++    for (let c = 0; c < 4; c++) {
++      R.kW[c] = D.w[c];
++      R.kL[c] = D.l[c];
++      R.dm[c] = dm[c];
++    }
++    if (R.st === "instavel") {
++      const f = Math.min(1, R.t / R.wobT),
++        e = f * f;
++      for (let c = 0; c < 4; c++) {
++        R.kW[c] = lerp(lerp(N.w[c], D.w[c], R.sev), N.w[c], e);
++        R.kL[c] = lerp(D.l[c], 0, e);
++      }
++    }
++    if (R.st === "recuperando") {
++      const f = Math.min(1, R.t / 1.3),
++        e = f * f * (3 - 2 * f),
++        fail = R.willFail && R.t > 0.3 && R.t < 0.6 ? 0.08 : 1;
++      for (let c = 0; c < 4; c++) R.kW[c] = N.w[c] * e * fail;
++    }
++    R.drag =
++      (R.st === "caindo" || R.st === "ragdoll") &&
++      !(R === RIG && P.dead) &&
++      !!R.wantMove &&
++      R.rv &&
++      Math.hypot(R.rv.x, R.rv.z) > 0.2;
++    R.dragT = R.drag ? (R.dragT || 0) + (R.dtl || 0) : 0;
++    if (R.drag) {
++      R.kL[1] = Math.max(R.kL[1], 8);
++      R.kL[2] = Math.max(R.kL[2], 24);
++      R.kL[3] = Math.max(R.kL[3], 22);
++    } // tentando andar caído: braços e pernas se mexem de verdade
++    if (R === RIG && P.dead)
++      for (let c = 0; c < 4; c++) {
++        R.kW[c] = 0;
++        R.kL[c] *= 0.6;
++      }
++  }
++  // impulso no corpo todo (queda, pancada): o tronco vai, as mãos voam, os pés ficam
++  function rigImpulse(R, dx, dz, s) {
++    const l = Math.hypot(dx, dz) || 1;
++    dx /= l;
++    dz /= l;
++    for (const p of R.ps) {
++      const k = p.cl === 0 ? 1 : p.cl === 1 ? 1.3 : p.cl === 2 ? 0.5 + vrand() : -0.35;
++      p.v.x += dx * s * k;
++      p.v.z += dz * s * k;
++      p.v.y += s * 0.2 * Math.max(0, k);
++      if (p.cl === 2) {
++        p.v.x += (vrand() - 0.5) * 3;
++        p.v.y += vrand() * 2.5;
++        p.v.z += (vrand() - 0.5) * 3;
++      }
++    }
++  }
++
++  // membros que pisam: em pé só os pés; engatinhando, pés (joelhos) e mãos — parado/girando dão passinhos de ajuste,
++  // andando seguem uma passada com o membro de apoio plantado onde pisou. Os braços (em pé) acompanham essa passada.
++  function rigFeet(R, E, dt, on, crawl) {
++    if (!R.ft)
++      R.ft = [0, 1, 2, 3].map(() => ({
++        pos: new THREE.Vector3(),
++        from: new THREE.Vector3(),
++        sw: 0,
++        t: 0,
++        ok: false,
++        err: 0,
++        dur: 0.15,
++        lift: 0.04,
++        hx: 0,
++        hz: 0,
++      }));
++    const L = crawl
++      ? [
++          [0, 9, 0.078, 0],
++          [1, 10, 0.078, 0.5],
++          [2, 7, 0.075, 0.5],
++          [3, 8, 0.075, 0],
++        ]
++      : [
++          [0, 9, 0.078, 0],
++          [1, 10, 0.078, 0.5],
++        ]; // estado, partícula, altura, fase
++    R.nl = L.length;
++    if (!on) {
++      for (const f of R.ft) f.ok = false;
++      R.gaitOn = false;
++      return;
++    }
++    if (R.crawl !== crawl) {
++      R.crawl = crawl;
++      for (const f of R.ft) f.ok = false;
++    }
++    const vx = R.rvs.x,
++      vz = R.rvs.z,
++      sp = Math.hypot(vx, vz),
++      ry = E.root.rotation.y,
++      c = Math.cos(ry),
++      s = Math.sin(ry),
++      rp = E.root.position;
++    const fy = (f) => floorAt(f.pos.x, f.pos.z, R.area) + f.y0;
++    const yr = Math.abs(ry - (R.ry0 ?? ry));
++    R.ry0 = ry;
++    R.idleT = sp < 0.05 && yr < 0.004 ? (R.idleT || 0) + dt : 0;
++    const settle = R.idleT > 2.5; // parado uns 2,5 s: pernas voltam retas
++    for (const [k, pi, y0] of L) {
++      const f = R.ft[k];
++      f.y0 = y0;
++      if (crawl) {
++        const t = R.ps[pi].tW;
++        f.hx = t.x;
++        f.hz = t.z;
++      } // engatinhando: casa = onde a pose põe joelho/mão
++      else {
++        const lz = settle ? 0 : -0.015,
++          ht = R.ps[k].tW;
++        f.hx = ht.x + lz * s;
++        f.hz = ht.z + lz * c;
++      } // em pé: embaixo do quadril, um tiquinho atrás (peso pra frente)
++      if (!f.ok) {
++        f.pos.set(f.hx, 0, f.hz);
++        f.pos.y = fy(f);
++        f.sw = 0;
++        f.ok = true;
++      }
++    }
++    R.gaitOn = sp > 0.35;
++    if (R.gaitOn) {
++      // ---- andando: passada ----
++      const pn = R.panic || 0,
++        dx = vx / sp,
++        dz = vz / sp,
++        LM = crawl ? 0.09 : 0.13,
++        cad = Math.max(1.6, Math.min((sp > 3 ? 3.9 : 2.8) + pn * 1.3, (sp / (4 * LM)) * (1 + pn * 0.35)));
++      const slip = Math.max(0, 1 - (2.15 * LM) / ((sp * 0.6) / cad));
++      R.gph = (R.gph || 0) + cad * dt;
++      const lift = crawl ? 0.04 : 0.05 + Math.min(sp, 4) * 0.016 + (R.panic || 0) * 0.05;
++      const SF = 0.6; // fração do ciclo com o pé no chão
++      for (const [k, pi, y0, ph] of L) {
++        const f = R.ft[k],
++          u = (R.gph + ph) % 1,
++          sw = u >= SF;
++        if (sw) {
++          if (!f.sw) {
++            f.sw = 1;
++            f.from.copy(f.pos);
++          }
++          const e = (u - SF) / (1 - SF),
++            q = e * e * e * (e * (6 * e - 15) + 10),
++            lx = f.hx + dx * LM * 1.3,
++            lz = f.hz + dz * LM * 1.3; // passo: sobe cedo, vai pra frente suave, pousa macio
++          f.pos.x = f.from.x + (lx - f.from.x) * q;
++          f.pos.z = f.from.z + (lz - f.from.z) * q;
++          f.pos.y = fy(f) + Math.pow(Math.sin(Math.PI * Math.min(1, e * 1.1)), 0.8) * lift;
++        } else {
++          if (f.sw) {
++            f.sw = 0;
++            R.stepN = (R.stepN || 0) + 1;
++          }
++          f.pos.x += vx * slip * dt;
++          f.pos.z += vz * slip * dt;
++          let rx = f.pos.x - f.hx,
++            rz = f.pos.z - f.hz;
++          const al = rx * dx + rz * dz,
++            la = -rx * dz + rz * dx;
++          const al2 = Math.max(-LM * 0.85, Math.min(LM * 1.3, al)),
++            la2 = Math.max(-0.04, Math.min(0.04, la));
++          f.pos.x = f.hx + dx * al2 - dz * la2;
++          f.pos.z = f.hz + dz * al2 + dx * la2;
++          f.pos.y = fy(f);
++        }
++        f.err = 0;
++      }
++    } else {
++      // ---- parado ou girando: passinhos de ajuste, um membro por vez ----
++      R.gph = 0;
++      const thr = settle ? 0.012 : crawl ? 0.08 : 0.07,
++        dur = crawl ? 0.26 : settle ? 0.28 : 0.22;
++      for (const [k] of L) {
++        const f = R.ft[k];
++        f.err = Math.hypot(f.pos.x - f.hx, f.pos.z - f.hz);
++      }
++      if (!L.some(([k]) => R.ft[k].sw === 2)) {
++        let best = -1,
++          be = thr;
++        for (const [k] of L) {
++          const f = R.ft[k];
++          f.sw = 0;
++          const e = f.err * (k === R.lastFoot ? 0.6 : 1);
++          if (e > be) {
++            be = e;
++            best = k;
++          }
++        }
++        if (best >= 0) {
++          const f = R.ft[best];
++          f.sw = 2;
++          f.t = 0;
++          f.from.copy(f.pos);
++          f.dur = dur;
++          f.lift = 0.035;
++          R.lastFoot = best;
++          R.stepN = (R.stepN || 0) + 1;
++        }
++      }
++      for (const [k] of L) {
++        const f = R.ft[k];
++        if (f.sw === 2) {
++          f.t += dt / f.dur;
++          const e = Math.min(1, f.t),
++            q = e * e * (3 - 2 * e);
++          f.pos.x = f.from.x + (f.hx - f.from.x) * q;
++          f.pos.z = f.from.z + (f.hz - f.from.z) * q;
++          f.pos.y = fy(f) + Math.sin(Math.PI * e) * f.lift;
++          if (f.t >= 1) f.sw = 0;
++        } else f.pos.y = fy(f);
++      }
++    }
++    for (const [k, pi] of L) {
++      const f = R.ft[k];
++      if (pi > 8) {
++        const ox = f.pos.x - rp.x,
++          oz = f.pos.z - rp.z;
++        let lx = ox * c - oz * s;
++        const lz = ox * s + oz * c;
++        lx = k ? Math.max(0.05, lx) : Math.min(-0.05, lx);
++        f.pos.x = rp.x + lx * c + lz * s;
++        f.pos.z = rp.z - lx * s + lz * c;
++      } // pé nunca cruza pro lado do outro
++      R.ps[pi].tW.copy(f.pos);
++    }
++    R.kW[3] = Math.max(R.kW[3], 90);
++    R.dm[3] = Math.max(R.dm[3], 14);
++    if (crawl) {
++      R.kW[2] = Math.max(R.kW[2], 70);
++      R.dm[2] = Math.max(R.dm[2], 14);
++    }
++  }
++  // caído tentando andar: o corpo vira de barriga pra baixo, cabeça pra onde você vai — aí os braços puxam o chão pra frente
++  function rigDragPose(R, dt) {
++    if (!R.drag) {
++      R.dd = null;
++      return;
++    }
++    const vx = R.rv.x,
++      vz = R.rv.z,
++      l = Math.hypot(vx, vz) || 1;
++    if (!R.dd) R.dd = new THREE.Vector3(vx / l, 0, vz / l);
++    else {
++      R.dd.x += (vx / l - R.dd.x) * Math.min(1, dt * 4);
++      R.dd.z += (vz / l - R.dd.z) * Math.min(1, dt * 4);
++      R.dd.normalize();
++    }
++    const d = R.dd,
++      X = _rc.set(d.z, 0, -d.x),
++      Y = d,
++      Z = _rd.set(0, -1, 0);
++    _rm2.makeBasis(X, Y, Z);
++    _rq.setFromRotationMatrix(_rm2);
++    const rp = R.lr,
++      hy = floorAt(rp.x, rp.z, R.area) + 0.15;
++    _re.set(rp.x - d.x * 0.12, hy, rp.z - d.z * 0.12).sub(_ra.set(0, 0.228, 0).applyQuaternion(_rq));
++    for (const p of R.ps) if (p.cl < 2) p.tW.copy(p.rest).applyQuaternion(_rq).add(_re);
++    const e = Math.min(1, (R.dragT || 0) / 1.1);
++    R.kW[0] = Math.max(R.kW[0], 2.8 * e * e);
++    R.kW[1] = Math.max(R.kW[1], 2.2 * e * e);
++  }
++  // mãos que encostam: se tem parede, móvel ou outro elfo perto da mão, ela vai até lá e apoia
++  const _rbox = [];
++  function rigReach(R, E, dt, on) {
++    for (let i = 0; i < 2; i++) {
++      const h = R.ps[7 + i],
++        o = h.tW;
++      let best = 0.34,
++        bx = 0,
++        by = 0,
++        bz = 0;
++      if (on) {
++        const a0 = Math.floor((o.x - 0.4) / C),
++          a1 = Math.floor((o.x + 0.4) / C),
++          b0 = Math.floor((o.z - 0.4) / C),
++          b1 = Math.floor((o.z + 0.4) / C);
++        for (let a = a0; a <= a1; a++)
++          for (let b = b0; b <= b1; b++) {
++            const top = cellTop(a, b);
++            if (top < 0 || o.y > top + 0.25) continue;
++            const cx = Math.max(a * C, Math.min(o.x, (a + 1) * C)),
++              cy = Math.max(0, Math.min(o.y, top)),
++              cz = Math.max(b * C, Math.min(o.z, (b + 1) * C)),
++              d = Math.hypot(o.x - cx, o.y - cy, o.z - cz);
++            if (d < best && d > 1e-4) {
++              best = d;
++              bx = cx;
++              by = cy;
++              bz = cz;
++            }
++          }
++        for (const O of R.others)
++          for (const q of O.ps)
++            if (q.cl === 0) {
++              const d = Math.max(1e-4, q.x.distanceTo(o) - q.r);
++              if (d < best) {
++                best = d;
++                _ra.subVectors(o, q.x).normalize();
++                bx = q.x.x + _ra.x * q.r;
++                by = q.x.y + _ra.y * q.r;
++                bz = q.x.z + _ra.z * q.r;
++              }
++            }
++      }
++      let w = 0;
++      if (best < 0.34) {
++        w = Math.min(1, (0.34 - best) / 0.2) * 0.9;
++        _ra.set(o.x - bx, o.y - by, o.z - bz).normalize();
++        _rb.set(bx, by, bz).addScaledVector(_ra, h.r + 0.005);
++        if (R.reach[i] < 0.02) R.rp[i].copy(_rb);
++        else R.rp[i].lerp(_rb, Math.min(1, dt * 10));
++      }
++      R.reach[i] += (w - R.reach[i]) * Math.min(1, dt * (w > R.reach[i] ? 7 : 4));
++      R.touch[i] = w > 0 ? 1 : 0;
++      if (R.reach[i] > 0.01) h.tW.lerp(R.rp[i], R.reach[i]);
++    }
++  }
++  // escreve o resultado da física nos ossos do modelo
++  function rigApply(R, E, dt) {
++    const p = R.ps;
++    rigFrame(R);
++    // suavização de saída: em pé, os ossos chegam na pose da física com um pequeno atraso (some o tremor fino)
++    const smooth = !RAGST[R.st] || R.st === "recuperando",
++      ka = 1 - Math.exp(-dt * (smooth ? 22 : 13)),
++      kb = 1 - Math.exp(-dt * (smooth ? 28 : 16)); // caído também suaviza (sem tremedeira)
++    if (!R.sq) {
++      R.sq = {
++        b: new THREE.Quaternion(),
++        bp: new THREE.Vector3(),
++        l: [new THREE.Quaternion(), new THREE.Quaternion()],
++        a: [new THREE.Quaternion(), new THREE.Quaternion()],
++        h: new THREE.Quaternion(),
++        ls: [1, 1],
++        init: false,
++      };
++    }
++    const S = R.sq,
++      first = !S.init;
++    S.init = true;
++    _rq.copy(E.root.quaternion).invert();
++    _rq2.copy(_rq).multiply(R.Q);
++    if (first) S.b.copy(_rq2);
++    else S.b.slerp(_rq2, kb);
++    E.body.quaternion.copy(S.b);
++    _rb.copy(R.O).sub(E.root.position).applyQuaternion(_rq);
++    if (first) S.bp.copy(_rb);
++    else S.bp.lerp(_rb, kb);
++    E.body.position.copy(S.bp);
++    _rq2.copy(R.Q).invert();
++    const inv = _rq2;
++    const seg = (a, b, rest, o, q) => {
++      _ra.subVectors(p[b].x, p[a].x).applyQuaternion(inv).normalize();
++      _rq.setFromUnitVectors(rest, _ra);
++      if (first) q.copy(_rq);
++      else q.slerp(_rq, ka);
++      o.quaternion.copy(q);
++    };
++    seg(0, 9, RIG_SH.rl[0], E.legs[0], S.l[0]);
++    seg(1, 10, RIG_SH.rl[1], E.legs[1], S.l[1]);
++    for (let i = 0; i < 2; i++) {
++      const L = R.cons[R.legC + i].L,
++        d = p[i].x.distanceTo(p[9 + i].x),
++        t = Math.max(1, Math.min(1.15, d / L));
++      S.ls[i] += (t - S.ls[i]) * ka;
++      E.legs[i].scale.set(1, S.ls[i], 1);
++    } // perna estica um pouco (desenho animado)
++    seg(2, 7, RIG_SH.ra[0], E.arms[0][0], S.a[0]);
++    seg(3, 8, RIG_SH.ra[1], E.arms[1][0], S.a[1]);
++    // cabeça: molas de batida + desvio por consulta (encostando em algo), as duas suaves e com limite
++    const k = R.hk,
++      cl = (v, m) => Math.max(-m, Math.min(m, v)),
++      ho = R.ho;
++    k.yv += (-k.y * 40 - k.yv * 12.5) * dt;
++    k.y = cl(k.y + k.yv * dt, 0.75);
++    k.rv += (-k.r * 40 - k.rv * 12.5) * dt;
++    k.r = cl(k.r + k.rv * dt, 0.5);
++    k.pv += (-k.p * 40 - k.pv * 12.5) * dt;
++    k.p = cl(k.p + k.pv * dt, 0.55);
++    _ra.subVectors(p[6].x, p[5].x).applyQuaternion(inv).normalize();
++    _rq.setFromUnitVectors(RIG_SH.rh, _ra);
++    _rq
++      .multiply(_rq2.setFromAxisAngle(_rY, R.hy + k.y + ho.y))
++      .multiply(_rq2.setFromEuler(_reu.set(-k.p - ho.p, 0, k.r + ho.r)));
++    if (first) S.h.copy(_rq);
++    else S.h.slerp(_rq, ka);
++    E.head.quaternion.copy(S.h);
++  }
++  // ---------- colliders das partes do corpo: SÓ CONSULTA ----------
++  // Acompanham os ossos e servem pra detectar contato (reações visuais, interações futuras).
++  // Não entram em nenhum resolvedor: não empurram, não bloqueiam, não mudam velocidade nem posição de nada.
++  const BODYDEF = [
++    // nome, osso, tipo, dados no espaço do osso (caixa: centro + meia-medida; cápsula: ponta a, ponta b, raio)
++    ["cabeça", "head", "box", [0, 0.21, -0.026], [0.41, 0.245, 0.31]],
++    ["tronco", "torso", "box", [0, 0.114, 0.014], [0.25, 0.23, 0.225]],
++    ["braçoD", "armR", "cap", [-0.05, 0, 0], [-0.05, -0.27, 0], 0.12],
++    ["braçoE", "armL", "cap", [0.05, 0, 0], [0.05, -0.27, 0], 0.12],
++    ["pernaD", "legR", "cap", [0, -0.01, 0.03], [0, -0.2, 0.03], 0.12],
++    ["pernaE", "legL", "cap", [0, -0.01, 0.03], [0, -0.2, 0.03], 0.12],
++  ];
++  function boneOf(E, g) {
++    return g === "head"
++      ? E.head
++      : g === "torso"
++        ? E.torso
++        : g === "armR"
++          ? E.arms[0][0]
++          : g === "armL"
++            ? E.arms[1][0]
++            : g === "legR"
++              ? E.legs[0]
++              : E.legs[1];
++  }
++  // esferas de amostra que cobrem cada volume (usadas pelas consultas); calculadas depois da pose final
++  function bodyBuild(R, E) {
++    E.root.updateMatrixWorld(true);
++    if (!R.body)
++      R.body = BODYDEF.map(([n, g, t, a, b, r]) => {
++        const o = {
++          n,
++          g,
++          t,
++          a: new THREE.Vector3(...a),
++          b: new THREE.Vector3(...b),
++          r,
++          wa: new THREE.Vector3(),
++          wb: new THREE.Vector3(),
++          q: new THREE.Quaternion(),
++          s: [],
++          hit: null,
++        };
++        if (t === "box") {
++          const rs = Math.min(...b),
++            off = (h) => (h > rs + 1e-3 ? [-(h - rs), 0, h - rs] : [0]);
++          for (const x of off(b[0]))
++            for (const y of off(b[1]))
++              for (const z of off(b[2]))
++                o.s.push({
++                  l: new THREE.Vector3(a[0] + x, a[1] + y, a[2] + z),
++                  r: rs,
++                  w: new THREE.Vector3(),
++                });
++        } else
++          for (const f of [0, 0.5, 1])
++            o.s.push({ l: new THREE.Vector3().lerpVectors(o.a, o.b, f), r, w: new THREE.Vector3() });
++        return o;
++      });
++    for (const c of R.body) {
++      const M = boneOf(E, c.g).matrixWorld;
++      c.wa.copy(c.a).applyMatrix4(M);
++      c.wb.copy(c.b).applyMatrix4(M);
++      boneOf(E, c.g).getWorldQuaternion(c.q);
++      for (const s of c.s) s.w.copy(s.l).applyMatrix4(M);
++    }
++  }
++  // consulta: penetração de uma esfera na grade (não corrige nada, só mede)
++  function qSphereGrid(x, y, z, r, out) {
++    const a0 = Math.floor((x - r) / C),
++      a1 = Math.floor((x + r) / C),
++      b0 = Math.floor((z - r) / C),
++      b1 = Math.floor((z + r) / C);
++    let best = 0;
++    for (let a = a0; a <= a1; a++)
++      for (let b = b0; b <= b1; b++) {
++        const top = cellTop(a, b);
++        if (top < 0 || y - r >= top) continue;
++        const cx = Math.max(a * C, Math.min(x, (a + 1) * C)),
++          cy = Math.max(0, Math.min(y, top)),
++          cz = Math.max(b * C, Math.min(z, (b + 1) * C)),
++          dx = x - cx,
++          dy = y - cy,
++          dz = z - cz,
++          d = Math.hypot(dx, dy, dz);
++        if (d >= r) continue;
++        const pen = r - d;
++        if (d > 1e-6) {
++          out.x += (dx / d) * pen;
++          out.y += (dy / d) * pen;
++          out.z += (dz / d) * pen;
++        }
++        if (pen > best) best = pen;
++      }
++    return best;
++  }
++  // contatos de cada parte (mundo + outros elfos) e eventos de entrar/sair; daqui saem só reações VISUAIS
++  function bodyQuery(R, dt, now) {
++    const W = new THREE.Vector3(),
++      O = new THREE.Vector3();
++    for (const c of R.body) {
++      W.set(0, 0, 0);
++      O.set(0, 0, 0);
++      let dw = 0,
++        dob = 0,
++        who = null;
++      for (const s of c.s) {
++        dw = Math.max(dw, qSphereGrid(s.w.x, s.w.y, s.w.z, s.r, W));
++        for (const Q of R.others)
++          if (Q.body)
++            for (const c2 of Q.body)
++              for (const s2 of c2.s) {
++                const dx = s.w.x - s2.w.x,
++                  dy = s.w.y - s2.w.y,
++                  dz = s.w.z - s2.w.z,
++                  d = Math.hypot(dx, dy, dz),
++                  pen = s.r + s2.r - d;
++                if (pen > 0 && d > 1e-6) {
++                  O.x += (dx / d) * pen;
++                  O.y += (dy / d) * pen;
++                  O.z += (dz / d) * pen;
++                  if (pen > dob) {
++                    dob = pen;
++                    who = Q.who + ":" + c2.n;
++                  }
++                }
++              }
++      }
++      const was = c.hit;
++      c.hit = (dw > 0.005 ? "mundo" : "") + (dob > 0.005 ? (dw > 0.005 ? "+" : "") + who : "") || null;
++      c.push = c.push || new THREE.Vector3();
++      c.push.copy(W).add(O);
++      c.depth = Math.max(dw, dob);
++      if (!!was !== !!c.hit || (was && c.hit && was !== c.hit)) {
++        R.ev.push([+now.toFixed(1), c.hit ? "encostou" : "soltou", c.n, c.hit || was]);
++        if (R.ev.length > 8) R.ev.shift();
++      }
++    }
++    // cabeça encostando: vira e tomba pra longe, com atraso; encostou rápido = batida (mola)
++    const h = R.body[0],
++      side = h.push.x * R.rt.x + h.push.z * R.rt.z,
++      front = h.push.x * R.fw.x + h.push.z * R.fw.z,
++      lim = (v, m) => Math.max(-m, Math.min(m, v));
++    const ty = lim(side * 2.6, 0.45),
++      tr = lim(-side * 2.2, 0.35),
++      tp = lim(front * 2.6, 0.4),
++      kk = 1 - Math.exp(-dt * 7);
++    R.ho.y += (ty - R.ho.y) * kk;
++    R.ho.r += (tr - R.ho.r) * kk;
++    R.ho.p += (tp - R.ho.p) * kk;
++    const dd = (h.depth - (R.hd0 || 0)) / Math.max(dt, 1e-3);
++    R.hd0 = h.depth;
++    if (dd > 0.8 && !RAGST[R.st] && !(R.hkT > now - 0.35)) {
++      R.hkT = now;
++      const l = Math.hypot(h.push.x, h.push.z) || 1;
++      headKick(R, h.push.x / l, h.push.z / l, Math.min(3, dd * 0.8));
++    }
++  }
++  // API de consulta pra jogabilidade futura (ex.: presente acertando cabeça, morador agarrando braço)
++  const BODYQ = {
++    overlapSphere(x, y, z, r, area) {
++      const L = [];
++      for (const R of RIGS) {
++        if (!R.on || !R.body || (area != null && R.area !== area)) continue;
++        for (const c of R.body)
++          if (c.s.some((s) => Math.hypot(s.w.x - x, s.w.y - y, s.w.z - z) < s.r + r)) {
++            L.push({ quem: R.who, parte: c.n });
++          }
++      }
++      return L;
++    },
++    ray(o, d, max, area) {
++      let best = null;
++      for (const R of RIGS) {
++        if (!R.on || !R.body || (area != null && R.area !== area)) continue;
++        for (const c of R.body)
++          for (const s of c.s) {
++            _ra.subVectors(s.w, o);
++            const t = _ra.dot(d);
++            if (t < 0 || t > max) continue;
++            const q = _ra.lengthSq() - t * t;
++            if (q > s.r * s.r) continue;
++            const th = t - Math.sqrt(s.r * s.r - q);
++            if (!best || th < best.t) best = { t: th, quem: R.who, parte: c.n };
++          }
++      }
++      return best;
++    },
++    contatos(R) {
++      return R.body ? R.body.filter((c) => c.hit).map((c) => ({ parte: c.n, com: c.hit })) : [];
++    },
++  };
++  function rigObstacles(R, area) {
++    const L = R.obs;
++    L.length = 0;
++    for (const m of mons)
++      if (m.area === area)
++        L.push(
++          m.type === "dog"
++            ? { x: m.x, z: m.z, y0: 0.15, y1: 0.45, r: 0.25, v: null }
++            : { x: m.x, z: m.z, y0: 0.2, y1: 1.55, r: 0.27, v: null },
++        );
++    R.others.length = 0;
++    for (const O of RIGS)
++      if (O !== R && O.on && O.area === area && O.hip.distanceTo(R.hip) < 2.5) R.others.push(O);
++  }
++  function rigUpdate(R, E, dt, now, area) {
++    R.dtl = dt;
++    if (R.noSim) {
++      R.t += dt;
++      if (!R.remote) rigState(dt, now);
++      return;
++    } // teste: sem corpo visual nenhum, o jogo tem que andar igual
++    R.hy = E.head.rotation.y;
++    R.on = true;
++    rigTargets(R, E);
++    const rp = E.root.position;
++    if (!R.lr || R.lr.distanceTo(rp) > 1.2 || R.area !== area) {
++      R.lr = (R.lr || new THREE.Vector3()).copy(rp);
++      R.area = area;
++      rigReset(R);
++    }
++    R.rv.subVectors(rp, R.lr).divideScalar(Math.max(dt, 1e-3));
++    if (R.rv.length() > 8) R.rv.set(0, 0, 0);
++    R.lr.copy(rp);
++    R.rvs = R.rvs || new THREE.Vector3();
++    R.rvs.lerp(R.rv, Math.min(1, dt * 12));
++    rigFrame(R);
++    _rm2.compose(R.O, R.Q, _rone);
++    for (const p of R.ps) p.tL.copy(p.loc).applyMatrix4(_rm2);
++    for (const p of R.ps) p.kk = 0;
++    R.phys = RAGST[R.st] && !(R.st === "recuperando" && R.t > 0.7);
++    rigDrives(R);
++    rigFeet(
++      R,
++      E,
++      dt,
++      (R.st === "normal" || R.st === "instavel" || (R.st === "recuperando" && R.t > 0.8)) &&
++        !R.noFeet &&
++        !R.airy,
++      !!R.crawlReq,
++    );
++    rigDragPose(R, dt);
++    rigObstacles(R, area);
++    rigReach(R, E, dt, (R.st === "normal" || R.st === "instavel") && !R.noReach && !R.crawlReq);
++    R.cts.length = 0;
++    R.imp = 0;
++    const n = Math.max(1, Math.ceil(dt / (1 / 120) - 1e-6)),
++      h = dt / n;
++    R.steps = n;
++    for (const p of R.ps) {
++      p.vT = p.vT || new THREE.Vector3();
++      p.vT.subVectors(p.tW, p.tW0).divideScalar(Math.max(dt, 1e-3));
++      if (p.vT.length() > 10) p.vT.copy(R.rv);
++    }
++    for (let i = 0; i < n; i++) {
++      const al = (i + 1) / n;
++      for (const p of R.ps) p.tI.lerpVectors(p.tW0, p.tW, al);
++      rigStep(R, h);
++    } // alvo interpolado dentro do quadro: sem degraus
++    for (const p of R.ps) p.tW0.copy(p.tW); // passos de ~1/120 s
++    R.t += dt;
++    R.rp0 = R.rp0 || new THREE.Vector3();
++    R.rp0.copy(rp);
++    if (!R.remote) rigState(dt, now);
++    rigApply(R, E, dt);
++    bodyBuild(R, E);
++    bodyQuery(R, dt, now);
++    if (R.dbg) dbgDraw();
++  }
++  function rigOff(R) {
++    R.on = false;
++    R.lr = null;
++  }
++  // ---------- só o seu elfo: estados e consequências ----------
++  function rigSet(st, now) {
++    const R = RIG;
++    R.st = st;
++    R.t = 0;
++    R.stillT = 0;
++    P.ragUntil = 0;
++    P.groggy = RAGST[st] ? 1 : 0; // caído você ainda se arrasta (devagar e meio sem rumo)
++
++    if (st === "recuperando") {
++      R.willFail = !R.failed && Math.random() < 0.1;
++      P.crouch = false;
++    }
++    if (st === "normal") R.failed = false;
++    R.log.push([+now.toFixed(2), st]);
++    if (R.log.length > 30) R.log.shift();
++  }
++  function rigFall(dx, dz, s, minRag, now) {
++    if (P.hidden) return;
++    const l = Math.hypot(dx, dz) || 1;
++    dx /= l;
++    dz /= l;
++    rigImpulse(RIG, dx, dz, s);
++    RIG.ragMin = minRag;
++    rigSet("caindo", now);
++    P.emote = null;
++    P.kbx = dx * s * 0.55;
++    P.kbz = dz * s * 0.55;
++    P.cvx = P.cvz = 0;
++    P.ragN = (P.ragN || 0) + 1;
++    P.ragD = [
++      +dx.toFixed(2),
++      +dz.toFixed(2),
++      isFinite(minRag) ? minRag + 0.6 : -1,
++      +Math.min(1.5, s / 3).toFixed(2),
++    ];
++  }
++  // desequilíbrio proporcional à velocidade (0 = nada, 1 = quase caindo)
++  function rigWobble(sev, now) {
++    const R = RIG;
++    sev = Math.max(0, Math.min(1, sev));
++    if (R.st === "instavel" && sev <= R.sev * (1 - R.t / R.wobT)) return;
++    R.sev = sev;
++    R.wobT = 0.25 + 0.75 * sev;
++    rigSet("instavel", now);
++  }
++  // trombada do controlador (a raiz parou numa parede): o corpo continua indo e volta com o tranco, na medida da velocidade
++  function rigBump(nx, nz, v, now) {
++    const R = RIG;
++    if (R.st !== "normal" && R.st !== "instavel") return;
++    for (const p of R.ps)
++      if (p.cl !== 3) {
++        const k = p.cl === 1 ? 0.75 : p.cl === 2 ? 0.9 : 0.4;
++        p.v.x += nx * v * k;
++        p.v.z += nz * v * k;
++      }
++    headKick(R, nx, nz, v);
++    if (v > RIGLIM.queda) {
++      rigFall(nx, nz, 0.9, 0.9, now);
++      noise(0.2, 0.4, 0, 180);
++      toast("Tropeçou!");
++    } else if (v > RIGLIM.leve) rigWobble((v - RIGLIM.leve) / (RIGLIM.queda - RIGLIM.leve), now);
++  }
++  function rigState(dt, now) {
++    const R = RIG,
++      imp = R.imp;
++    R.impMax = Math.max(R.impMax * Math.exp(-dt * 1.2), imp);
++    let sp = 0;
++    R.gB = 0;
++    R.gF = 0;
++    for (const i of [9, 10]) {
++      const q = R.ps[i];
++      if (q.x.y - q.r < floorAt(q.x.x, q.x.z, R.area) + 0.03) R.gF++;
++    }
++    if (RAGST[R.st] && !R.remote && R.rp0 && !R.noSim) {
++      const dx = R.rp0.x - R.hip.x,
++        dz = R.rp0.z - R.hip.z,
++        d = Math.hypot(dx, dz);
++      if (d > 0.25) {
++        const k =
++          (Math.min(1, dt * (P.groggy && Math.hypot(P.cvx || 0, P.cvz || 0) > 0.15 ? 7 : 3)) * (d - 0.25)) /
++          d;
++        for (const p of R.ps) {
++          p.x.x += dx * k;
++          p.x.z += dz * k;
++          p.p.x += dx * k;
++          p.p.z += dz * k;
++        }
++      }
++    } // corpo caído acompanha o cone (só nessa direção)
++    const vref = RAGST[R.st] ? _rZero : R.rv;
++    for (const p of R.ps) {
++      if (p.cl === 0) sp = Math.max(sp, p.v.distanceTo(vref));
++      if (p.gnd && p.cl < 2) R.gB = 1;
++    }
++    R.sp = sp;
++    // a transição de estado só depende de tempo e de eventos do jogo (cone, pancada, tecla) — nunca do corpo visual
++    switch (R.st) {
++      case "instavel":
++        if (R.t > R.wobT) rigSet("normal", now);
++        break;
++      case "caindo":
++        if (R.t > 0.4) rigSet("ragdoll", now);
++        break;
++      case "ragdoll":
++        if (!P.dead && R.t >= R.ragMin) rigSet("recuperando", now);
++        break;
++      case "recuperando":
++        if (R.willFail && !R.failed && R.t > 0.45) {
++          R.failed = true;
++          rigFall(Math.random() - 0.5, Math.random() - 0.5, 0.6, 0.35, now);
++        } else if (R.t > 1.25) rigSet("normal", now);
++        break;
++    }
++  }
++  // fator de velocidade enquanto desequilibrado (some aos poucos)
++  function rigSpeed() {
++    const R = RIG;
++    if (R.st !== "instavel") return 1;
++    return 1 - 0.5 * R.sev * Math.max(0, 1 - R.t / R.wobT);
++  }
++  function copyPose(a, b) {
++    b.body.position.copy(a.body.position);
++    b.body.quaternion.copy(a.body.quaternion);
++    b.legs.forEach((l, i) => l.quaternion.copy(a.legs[i].quaternion));
++    b.arms.forEach(([g], i) => g.quaternion.copy(a.arms[i][0].quaternion));
++    b.head.quaternion.copy(a.head.quaternion);
++  }
++  // ---------- debug visual da física (F3) ----------
++  let DBG = null;
++  const DBGCOL = {
++    normal: 0x40ff80,
++    instavel: 0xffe040,
++    caindo: 0xff9030,
++    ragdoll: 0xff3040,
++    recuperando: 0x40d0ff,
++  };
++  function dbgBuild() {
++    const g = new THREE.Group();
++    const sph = RIG.ps.map((p) => {
++      const m = new THREE.Mesh(
++        new THREE.SphereGeometry(1, 10, 7),
++        new THREE.MeshBasicMaterial({
++          color: 0x40ff80,
++          wireframe: true,
++          depthTest: false,
++          transparent: true,
++          opacity: 0.75,
++          fog: false,
++        }),
++      );
++      m.scale.setScalar(p.r);
++      m.renderOrder = 998;
++      g.add(m);
++      return m;
++    });
++    const N = 1400,
++      lg = new THREE.BufferGeometry();
++    lg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(N * 6), 3));
++    lg.setAttribute("color", new THREE.BufferAttribute(new Float32Array(N * 6), 3));
++    const ls = new THREE.LineSegments(
++      lg,
++      new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, fog: false }),
++    );
++    ls.frustumCulled = false;
++    ls.renderOrder = 999;
++    g.add(ls);
++    const tg = new THREE.BufferGeometry();
++    tg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(RIG.ps.length * 3), 3));
++    const pts = new THREE.Points(
++      tg,
++      new THREE.PointsMaterial({
++        color: 0xffffff,
++        size: 5,
++        sizeAttenuation: false,
++        depthTest: false,
++        fog: false,
++        transparent: true,
++      }),
++    );
++    pts.frustumCulled = false;
++    pts.renderOrder = 999;
++    g.add(pts);
++    const el = document.createElement("div");
++    el.id = "dbg";
++    el.style.cssText =
++      "position:absolute;left:12px;top:64px;font:12px/1.35 ui-monospace,monospace;color:#d8ffe0;background:rgba(0,0,0,.55);padding:8px 10px;border-radius:6px;white-space:pre;pointer-events:none;z-index:50";
++    $("game").appendChild(el);
++    scene.add(g);
++    DBG = { g, sph, ls, pts, el };
++  }
++  function dbgDraw() {
++    if (!DBG) dbgBuild();
++    const R = RIG,
++      D = DBG;
++    D.g.visible = true;
++    D.el.style.display = "block";
++    const col = new THREE.Color(DBGCOL[R.st]);
++    R.ps.forEach((p, i) => {
++      const m = D.sph[i];
++      m.position.copy(p.x);
++      m.material.color.copy(p.gnd || (p.cl === 2 && R.touch[i - 7]) ? new THREE.Color(0xffffff) : col);
++      m.visible = !(i === 6 && !R.tp && R.camW < 0.5);
++    });
++    const pa = D.ls.geometry.attributes.position.array,
++      ca = D.ls.geometry.attributes.color.array;
++    let k = 0;
++    const L = (a, b, r, g, bl) => {
++      if (k >= pa.length) return;
++      pa[k] = a.x;
++      pa[k + 1] = a.y;
++      pa[k + 2] = a.z;
++      pa[k + 3] = b.x;
++      pa[k + 4] = b.y;
++      pa[k + 5] = b.z;
++      ca[k] = ca[k + 3] = r;
++      ca[k + 1] = ca[k + 4] = g;
++      ca[k + 2] = ca[k + 5] = bl;
++      k += 6;
++    };
++    for (const O of RIGS)
++      if (O.on && O.area === R.area)
++        for (const c of O.cons) {
++          const s = c.k === 1 ? 0.85 : 0.5;
++          L(c.a.x, c.b.x, O === R ? s : s * 0.6, O === R ? s : s * 0.6, s);
++        } // ossos (os dos outros em azulado)
++    for (const p of R.ps) if (R.kW[p.cl] > 0) L(p.x, p.tW, 0.2, 0.6, 0.2); // puxão pro alvo
++    for (let i = 0; i < 2; i++) if (R.reach[i] > 0.05) L(R.ps[2 + i].x, R.rp[i], 1, 0.4, 1); // mão procurando onde encostar
++    for (let i = 0; i < R.cts.length; i += 6) {
++      _ra.set(R.cts[i], R.cts[i + 1], R.cts[i + 2]);
++      _rb
++        .set(R.cts[i + 3], R.cts[i + 4], R.cts[i + 5])
++        .multiplyScalar(0.25)
++        .add(_ra);
++      L(_ra, _rb, 1, 0.15, 0.15);
++    } // contatos
++    _ra.copy(R.hip);
++    _rb
++      .copy(R.ps[0].v)
++      .add(R.ps[1].v)
++      .multiplyScalar(0.5 * 0.15)
++      .add(_ra);
++    L(_ra, _rb, 1, 1, 0.2); // velocidade
++    _rb.copy(R.up).multiplyScalar(0.45).add(_ra);
++    L(_ra, _rb, 0.3, 0.8, 1); // "pra cima" do tronco
++    _ra.set(R.hip.x, floorAt(R.hip.x, R.hip.z, R.area) + 0.01, R.hip.z);
++    for (let a = 0; a < 8; a++) {
++      const a0 = (a / 8) * 6.283,
++        a1 = ((a + 1) / 8) * 6.283;
++      _rc.set(_ra.x + Math.cos(a0) * 0.3, _ra.y, _ra.z + Math.sin(a0) * 0.3);
++      _rd.set(_ra.x + Math.cos(a1) * 0.3, _ra.y, _ra.z + Math.sin(a1) * 0.3);
++      const g = R.gF ? 1 : 0.4;
++      L(_rc, _rd, g, g, g);
++    } // sonda de chão
++    for (const Q of RIGS)
++      if (Q.on && Q.body && Q.area === R.area)
++        for (const c of Q.body) {
++          const hit = !!c.hit,
++            cr = hit ? 1 : 0.2,
++            cg = hit ? 0.25 : 0.85,
++            cb = hit ? 0.25 : 1; // colliders das partes (só consulta): ciano, vermelho quando encostam
++          if (c.t === "box") {
++            const h = BODYDEF.find((d) => d[0] === c.n)[4],
++              cs = [];
++            for (const sx of [-1, 1])
++              for (const sy of [-1, 1])
++                for (const sz of [-1, 1])
++                  cs.push(
++                    new THREE.Vector3(c.a.x + sx * h[0], c.a.y + sy * h[1], c.a.z + sz * h[2]).applyMatrix4(
++                      boneOf(Q === RIG ? ELF : [...remotes.values()].find((r) => r.rig === Q).E, c.g)
++                        .matrixWorld,
++                    ),
++                  );
++            for (const [i, j] of [
++              [0, 1],
++              [2, 3],
++              [4, 5],
++              [6, 7],
++              [0, 2],
++              [1, 3],
++              [4, 6],
++              [5, 7],
++              [0, 4],
++              [1, 5],
++              [2, 6],
++              [3, 7],
++            ])
++              L(cs[i], cs[j], cr, cg, cb);
++          } else {
++            _rc.subVectors(c.wb, c.wa).normalize();
++            _rd.set(1, 0, 0);
++            if (Math.abs(_rc.x) > 0.9) _rd.set(0, 0, 1);
++            _re.crossVectors(_rc, _rd).normalize();
++            _rd.crossVectors(_re, _rc);
++            for (const e of [_re, _rd])
++              for (const sg of [-1, 1]) {
++                const A = c.wa.clone().addScaledVector(e, sg * c.r),
++                  B = c.wb.clone().addScaledVector(e, sg * c.r);
++                L(A, B, cr, cg, cb);
++              }
++            for (const P0 of [c.wa, c.wb])
++              for (let a = 0; a < 8; a++) {
++                const a0 = (a / 8) * 6.283,
++                  a1 = ((a + 1) / 8) * 6.283,
++                  A = P0.clone()
++                    .addScaledVector(_re, Math.cos(a0) * c.r)
++                    .addScaledVector(_rd, Math.sin(a0) * c.r),
++                  B = P0.clone()
++                    .addScaledVector(_re, Math.cos(a1) * c.r)
++                    .addScaledVector(_rd, Math.sin(a1) * c.r);
++                L(A, B, cr, cg, cb);
++              }
++          }
++        }
++    if (R.rp0) {
++      const o = R.rp0,
++        yb = o.y;
++      for (const [hy, rr] of [
++        [0.02, CONE.r0],
++        [CONE.h, CONE.r1],
++      ])
++        for (let a = 0; a < 12; a++) {
++          const a0 = (a / 12) * 6.283,
++            a1 = ((a + 1) / 12) * 6.283;
++          _rc.set(o.x + Math.cos(a0) * rr, yb + hy, o.z + Math.sin(a0) * rr);
++          _rd.set(o.x + Math.cos(a1) * rr, yb + hy, o.z + Math.sin(a1) * rr);
++          L(_rc, _rd, 1, 0.55, 0.1);
++        }
++      for (let a = 0; a < 4; a++) {
++        const an = (a / 4) * 6.283;
++        _rc.set(o.x + Math.cos(an) * CONE.r0, yb + 0.02, o.z + Math.sin(an) * CONE.r0);
++        _rd.set(o.x + Math.cos(an) * CONE.r1, yb + CONE.h, o.z + Math.sin(an) * CONE.r1);
++        L(_rc, _rd, 1, 0.55, 0.1);
++      }
++    } // collider principal (cone laranja)
++    for (let i = k; i < pa.length; i++) pa[i] = 0;
++    D.ls.geometry.attributes.position.needsUpdate = D.ls.geometry.attributes.color.needsUpdate = true;
++    D.ls.geometry.setDrawRange(0, k / 3);
++    const tp = D.pts.geometry.attributes.position.array;
++    R.ps.forEach((p, i) => {
++      tp[i * 3] = p.tW.x;
++      tp[i * 3 + 1] = p.tW.y;
++      tp[i * 3 + 2] = p.tW.z;
++    });
++    D.pts.geometry.attributes.position.needsUpdate = true;
++    D.pts.visible = R.kW[0] > 0;
++    const hk = R.hk;
++    D.el.textContent =
++      `FÍSICA DO CORPO  [F3 debug · F4 câmera de fora]
++cone laranja = collider do jogo (só ele bloqueia)
++ciano = partes do corpo (só consulta) · vermelho = encostando\nestado   ${R.st.toUpperCase()}  (${R.t.toFixed(2)} s)${R.st === "instavel" ? "  força " + ((R.sev * 100) | 0) + "%" : ""}\ninclin.  ${(R.tilt * 57.3).toFixed(0)}°\nimpacto  ${R.imp.toFixed(2)} m/s  (pico ${R.impMax.toFixed(2)})\napoio    pés ${R.gF}/2 · tronco ${R.gB ? "sim" : "não"}\nmãos     ${R.reach.map((v) => (v > 0.05 ? "encostando" : "livre")).join(" · ")}\ncabeça   vira ${(hk.y * 57.3).toFixed(0)}° · tomba ${(hk.r * 57.3).toFixed(0)}° · trás ${(hk.p * 57.3).toFixed(0)}°\nvel.     ${R.sp.toFixed(2)} m/s (rel. raiz)\npassos   ${R.steps}×${(1000 / 120).toFixed(1)} ms · contatos ${R.cts.length / 6} · elfos perto ${R.others.length}\ncontatos ${
++        BODYQ.contatos(R)
++          .map((c) => c.parte)
++          .join(", ") || "nenhum"
++      }\n` +
++      R.ev
++        .slice(-3)
++        .map((e) => `  ${e[0]}  ${e[1]} ${e[2]} (${e[3]})`)
++        .join("\n") +
++      "\n" +
++      R.log
++        .slice(-4)
++        .map((l) => `  ${l[0].toFixed(1)}  → ${l[1]}`)
++        .join("\n");
++  }
++  function dbgHide() {
++    if (DBG) {
++      DBG.g.visible = false;
++      DBG.el.style.display = "none";
++    }
+   }
+   // espelho: câmera de frente pro elfo, desenhada num canto da tela
+   let dollOn = true;
+@@ -2043,7 +3652,7 @@
+     $("hp").firstChild.style.width = P.hp + "%";
+     $("sta").firstChild.style.width = P.stam + "%";
+     $("sta").firstChild.style.background = P.tired ? "#d42a3c" : "#7fe0b0";
+-    $("stance").textContent = P.hidden ? "Escondido" : P.crouch ? "Agachado (silencioso)" : "De pé";
++    $("stance").textContent = P.hidden ? "Escondido" : P.crouch ? "Engatinhando (silencioso)" : "De pé";
+     const tg = P.where < 0 ? TRAILER.door : interiors[P.where].exit,
+       dx = tg.x - P.x,
+       dz = tg.z - P.z,
+@@ -2140,7 +3749,7 @@
+               ["W A S D", "andar"],
+               ["Mouse / ← →", "olhar (clique no jogo pra travar o mouse)"],
+               ["Shift", "correr (faz barulho)"],
+-              ["C", "agachar / levantar (silencioso)"],
++              ["C", "engatinhar / levantar (silencioso)"],
+               ["E", "pegar, abrir porta, armário, computador, guardar na caçamba"],
+               ["Q", "largar o presente do bolso selecionado"],
+               ["1 a 4 / roda", "trocar de bolso"],
+@@ -2150,7 +3759,10 @@
+               ],
+               ["F", "lanterna"],
+               ["T", "partir (dentro da caçamba)"],
++              ["Espaço", "pular"],
+               ["X", "se jogar no chão (ragdoll)"],
++              ["F3", "debug da física do corpo"],
++              ["F4", "câmera de fora (debug)"],
+               ["G", "dançar"],
+               ["H", "apontar"],
+               ["M", "mostrar / esconder o boneco do elfo"],
+@@ -2299,6 +3911,13 @@
+     }
+     ELF.rag = DOLL.rag = null;
+     P.ragUntil = 0;
++    RIG.lr = null;
++    RIG.st = "normal";
++    RIG.t = 0;
++    RIG.failed = false;
++    RIG.camW = 0;
++    RIG.coR = false;
++    P.jy = P.jv = 0;
+     $("game").classList.remove("menu");
+     ov.classList.add("hide");
+     $("menu").classList.add("hide");
+@@ -2384,7 +4003,9 @@
+     P.hidden = null;
+     $("hide").style.display = "none";
+     ELF.root.position.set(P.x, 0, P.z);
+-    ragMe(Math.random() - 0.5, Math.random() - 0.5, Infinity, 1.2);
++    if (RIG.st !== "caindo" && RIG.st !== "ragdoll")
++      rigFall(Math.random() - 0.5, Math.random() - 0.5, 2.5, Infinity, performance.now() / 1000);
++    else RIG.ragMin = Infinity;
+     toast("Você foi pego! Agora só pode assistir.");
+     sendState(true);
+     if (NET.host) checkAllDead();
+@@ -2449,10 +4070,8 @@
+     beep(160, 0.25, "sawtooth", 0.2, 0, 0.5);
+     if (type === "dog") bark(1, 0);
+     const dx = P.x - mx,
+-      dz = P.z - mz,
+-      d = Math.hypot(dx, dz) || 1;
+-    for (let i = 0; i < 6; i++) moveEnt(P, (dx / d) * 0.2, (dz / d) * 0.2, PR, PLAYER);
+-    ragMe(dx, dz, 0.75, 1);
++      dz = P.z - mz;
++    rigFall(dx, dz, 4, 0.75, now);
+     if (P.hp <= 0)
+       die(
+         type === "dog"
+@@ -2841,6 +4460,7 @@
+     const r = remotes.get(id);
+     if (r) {
+       scene.remove(r.E.root);
++      RIGS.delete(r.rig);
+       remotes.delete(id);
+     }
+     send({ t: "roster", roster: NET.roster });
+@@ -2910,6 +4530,7 @@
+       for (const id of [...remotes.keys()])
+         if (!d.roster.some((r) => r.id === id)) {
+           scene.remove(remotes.get(id).E.root);
++          RIGS.delete(remotes.get(id).rig);
+           remotes.delete(id);
+         }
+       drawLobby();
+@@ -3069,6 +4690,9 @@
+       rg: P.ragN || 0,
+       rd: P.ragD || 0,
+       ti: P.tired ? 1 : 0,
++      bs: ["normal", "instavel", "caindo", "ragdoll", "recuperando"].indexOf(RIG.st),
++      pn: +(P.panic || 0).toFixed(2),
++      j: +(P.jy || 0).toFixed(2),
+       e: P.emote === "dance" ? 1 : P.emote === "point" ? 2 : 0,
+       en: P.emoteN || 0,
+       sh: +MIC.shout.toFixed(2),
+@@ -3105,7 +4729,9 @@
+       const E = makeElf();
+       E.root.add(nameTag(nameOf(id)));
+       scene.add(E.root);
+-      r = { id, E, x: d.x, z: d.z, st: null, hu: d.hu, pk: d.pk, hurtT: -9 };
++      r = { id, E, x: d.x, z: d.z, st: null, hu: d.hu, pk: d.pk, hurtT: -9, rig: makeRig() };
++      r.rig.remote = true;
++      r.rig.who = nameOf(id);
+       remotes.set(id, r);
+     }
+     const wasDead = r.st && r.st.d;
+@@ -3124,10 +4750,18 @@
+     }
+     if (d.rg !== r.rg && d.rd) {
+       r.rg = d.rg;
+-      startRag(r.E, d.rd[0], d.rd[1], d.rd[2] < 0 ? Infinity : d.rd[2], performance.now() / 1000, d.rd[3]);
++      rigImpulse(r.rig, d.rd[0], d.rd[1], Math.max(1.5, (d.rd[3] || 1) * 3.5));
++      r.rig.fd = [d.rd[0], d.rd[1]];
++    }
++    {
++      const st = d.d
++        ? "ragdoll"
++        : ["normal", "instavel", "caindo", "ragdoll", "recuperando"][d.bs | 0] || "normal";
++      if (st !== r.rig.st) {
++        r.rig.st = st;
++        r.rig.t = 0;
++      }
+     }
+-    if (d.d && !r.E.rag) startRag(r.E, 0.3, 0.5, Infinity, performance.now() / 1000, 1);
+-    if (!d.d && r.E.rag && !isFinite(r.E.rag.dur)) r.E.rag = null;
+     if (d.en !== r.en || d.e !== r.e) {
+       r.en = d.en;
+       r.e = d.e;
+@@ -3147,7 +4781,9 @@
+         E.root.visible = false;
+         continue;
+       }
+-      const f = Math.min(1, dt * 12);
++      const f = Math.min(1, dt * 12),
++        ox = r.x,
++        oz = r.z;
+       if (Math.hypot(s.x - r.x, s.z - r.z) > 4 || r.w !== s.w || !los(r.x, r.z, s.x, s.z)) {
+         r.x = s.x;
+         r.z = s.z;
+@@ -3156,11 +4792,45 @@
+         r.z += (s.z - r.z) * f;
+       }
+       r.w = s.w;
++      {
++        const iv = 1 / Math.max(dt, 1e-3),
++          k = Math.min(1, dt * 6);
++        let ix = (r.x - ox) * iv,
++          iz = (r.z - oz) * iv;
++        if (Math.hypot(ix, iz) > 8) ix = iz = 0;
++        r.vx = (r.vx || 0) + (ix - (r.vx || 0)) * k;
++        r.vz = (r.vz || 0) + (iz - (r.vz || 0)) * k;
++        if (
++          Math.hypot(ix, iz) > 0.1 ||
++          (s.v || 0) > 0.05 ||
++          s.e ||
++          Math.abs((s.y || 0) - (r.ay0 ?? s.y)) > 0.02
++        )
++          r.lastAct = now;
++        r.ay0 = s.y;
++      }
+       E.root.visible = s.w === P.where && !s.h;
+-      E.root.position.set(r.x, s.l, r.z);
++      E.root.position.set(r.x, s.l + (s.j || 0), r.z);
+       E.root.rotation.set(0, s.b + Math.PI, 0);
+-      if (!E.root.visible) continue;
++      if (!E.root.visible) {
++        rigOff(r.rig);
++        continue;
++      }
++      const RR = r.rig;
++      RR.crawlReq = !!s.c;
++      RR.wantMove = !!s.mv;
++      RR.panic = s.r ? s.pn || 0 : 0;
++      RR.airy = (s.j || 0) > 0.03;
+       animElf(E, dt, now, {
++        panic: s.pn || 0,
++        gph: RR.gaitOn ? RR.gph : null,
++        limp:
++          RR.st === "caindo" || RR.st === "ragdoll"
++            ? 1
++            : RR.st === "recuperando"
++              ? Math.max(0, 1 - RR.t / 1.1)
++              : 0,
++        air: (s.j || 0) > 0.03,
+         walk: s.mv && !s.r && !s.c,
+         run: !!s.r,
+         moving: !!s.mv,
+@@ -3175,6 +4845,7 @@
+         emote: s.e === 1 ? "dance" : s.e === 2 ? "point" : null,
+         emoteT: r.emT || 0,
+       });
++      rigUpdate(RR, E, dt, now, s.w);
+       eyeBrain(E, { x: r.x, z: r.z, where: s.w, id: r.id, dead: !!s.d }, dt, now, {
+         hurt: now - r.hurtT < 0.6,
+         dance: s.e === 1,
+@@ -3383,7 +5054,7 @@
+     const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0),
+       s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0),
+       mv = !!(f || s) && !frozen;
+-    const run = (keys.ShiftLeft || keys.ShiftRight) && mv && !P.tired && P.stam > 0 && !P.crouch;
++    const run = (keys.ShiftLeft || keys.ShiftRight) && mv && !P.tired && P.stam > 0 && !P.crouch && !P.groggy;
+     P.mvNow = mv;
+     P.runNow = run;
+     if (P.emote && (mv || (P.emote === "point" && now - P.emoteT > 2.5))) P.emote = null;
+@@ -3398,33 +5069,112 @@
+       P.stam = Math.min(100, P.stam + Math.max(4, (mv ? 10 : 17) - wkg * 0.5) * dt);
+       if (P.tired && P.stam > 35) P.tired = false;
+     }
+-    const sp = (run ? 4 : P.crouch ? 1.1 : 2.1) * Math.max(0.65, 1 - wkg / 35);
++    const sp =
++      (run ? 4 : P.crouch ? 1.1 : 2.1) *
++      Math.max(0.65, 1 - wkg / 35) *
++      rigSpeed() *
++      (P.groggy ? (RIG.st === "recuperando" ? 0.65 : 0.5) : 1);
++    // ---- movimento: só o collider principal (cone) decide onde você está ----
++    let tvx = 0,
++      tvz = 0;
+     if (mv) {
+-      const dx = f * -Math.sin(P.yaw) + s * Math.cos(P.yaw),
+-        dz = f * -Math.cos(P.yaw) - s * Math.sin(P.yaw),
++      P.grogT = P.groggy ? (P.grogT || 0) + dt : 0;
++      const gt = P.grogT,
++        cy = P.yaw + (P.groggy ? Math.sin(gt * 2.1) * 0.55 + Math.sin(gt * 5.3 + 1) * 0.3 : 0),
++        dx = f * -Math.sin(cy) + s * Math.cos(cy),
++        dz = f * -Math.cos(cy) - s * Math.sin(cy),
+         l = Math.hypot(dx, dz);
+       P.mvYaw = Math.atan2(-dx, -dz);
+-      {
+-        const mvd = moveEnt(P, (dx / l) * sp * dt, (dz / l) * sp * dt, PR, PLAYER);
+-        if (run && P.stam < 85 && mvd < sp * dt * 0.25) {
+-          P.bonk = (P.bonk || 0) + dt;
+-          if (P.bonk > 0.12) {
+-            P.bonk = 0;
+-            ragMe(-dx / l, -dz / l, 0.9, 1.1);
+-            noise(0.2, 0.4, 0, 180);
+-            toast("Tropeçou!");
++      tvx = (dx / l) * sp;
++      tvz = (dz / l) * sp;
++      P.bob += dt * sp * 3.2;
++    }
++    {
++      const k = 1 - Math.exp(-dt * (mv ? 16 : 20));
++      P.cvx = (P.cvx || 0) + (tvx - (P.cvx || 0)) * k;
++      P.cvz = (P.cvz || 0) + (tvz - (P.cvz || 0)) * k;
++    } // arranque e freada de ~0,12 s
++    if (RAGST[RIG.st]) {
++      const kf = Math.exp(-dt * 3.5);
++      P.kbx = (P.kbx || 0) * kf;
++      P.kbz = (P.kbz || 0) * kf;
++    } else P.kbx = P.kbz = 0; // empurrão de queda: o cone desliza com atrito
++    if (!P.hidden && !P.dead) {
++      const ox = P.x,
++        oz = P.z,
++        ix = P.cvx + (P.kbx || 0),
++        iz = P.cvz + (P.kbz || 0);
++      const hit = coneMove(P, ix * dt, iz * dt, P.jy || 0);
++      // trombada: só a velocidade do cone contra o que o bloqueou (resto de contato parado não conta)
++      if (hit) {
++        const vin = -((P.vx || 0) * hit.nx + (P.vz || 0) * hit.nz);
++        if (vin > 0.5) rigBump(hit.nx, hit.nz, vin, now);
++        if (RAGST[RIG.st]) {
++          const d = P.kbx * hit.nx + P.kbz * hit.nz;
++          if (d < 0) {
++            P.kbx -= d * hit.nx;
++            P.kbz -= d * hit.nz;
+           }
+-        } else P.bonk = 0;
++        }
++      }
++    }
++    {
++      if (
++        Math.hypot(P.vx || 0, P.vz || 0) > 0.1 ||
++        MIC.level > 0.05 ||
++        P.emote ||
++        Math.abs(P.yaw - (P.ay0 ?? P.yaw)) > 0.02
++      )
++        P.lastAct = now;
++      P.ay0 = P.yaw;
++      const ix = 1 / Math.max(dt, 1e-3);
++      P.vx = (P.x - (P.lx ?? P.x)) * ix;
++      P.vz = (P.z - (P.lz ?? P.z)) * ix;
++      P.lx = P.x;
++      P.lz = P.z;
++    }
++    if (P.jy > 0 || P.jv > 0) {
++      P.jv -= 9.8 * dt;
++      P.jy = (P.jy || 0) + P.jv * dt;
++      if (P.jy <= 0) {
++        if (P.jv < -2.2) {
++          noise(0.08, 0.18, 0, 260);
++          P.landT = now;
++        }
++        P.jy = 0;
++        P.jv = 0;
+       }
+-      P.bob += dt * sp * 3.2;
+     }
++    // jogador × jogador: cone contra cone, cada um corrige só o próprio (metade); trombada pela velocidade relativa
++    if (!P.hidden && !P.dead)
++      for (const r of remotes.values()) {
++        const q = r.st;
++        if (!q || q.d || q.h || q.w !== P.where) continue;
++        const ex = P.x - r.x,
++          ez = P.z - r.z,
++          d = Math.hypot(ex, ez),
++          R2 = CONE.pp;
++        if (d < R2 && d > 1e-4) {
++          const nx = ex / d,
++            nz = ez / d,
++            k = (R2 - d) * 0.5;
++          coneMove(P, nx * k, nz * k, P.jy || 0);
++          const rel = ((r.vx || 0) - (P.vx || 0)) * nx + ((r.vz || 0) - (P.vz || 0)) * nz;
++          if (rel > 0.8 && !(r.bumpT > now - 0.4)) {
++            r.bumpT = now;
++            rigBump(nx, nz, rel * 0.75, now);
++          }
++        }
++      }
+     P.noise = P.dead || frozen || !mv ? 0 : run ? 11 : P.crouch ? 0 : 4;
++    if (now - (P.landT || -9) < 0.2) P.noise = Math.max(P.noise, 5);
+     if (MIC.hear && !G.opt && !P.dead) P.noise = Math.max(P.noise, MIC.level * 9 + MIC.shout * 16);
+     if (now - P.hurtT > 5 && !P.dead) P.hp = Math.min(100, P.hp + 3 * dt);
+     if (P.dead) {
+       spectate(dt, now);
+       ELF.root.position.set(P.deathX, 0, P.deathZ);
+-      animElf(ELF, dt, now, { headYaw: 0, headPitch: 0, hurtT: -9 });
++      animElf(ELF, dt, now, { headYaw: 0, headPitch: 0, hurtT: -9, limp: 1 });
++      rigUpdate(RIG, ELF, dt, now, P.deathW);
+     } else {
+       lift = lerp(lift, onPorch() ? 0.3 : 0, Math.min(1, dt * 10));
+       placeElf(dt, now, mv, run);
+@@ -3432,15 +5182,33 @@
+       else {
+         ELF.root.updateMatrixWorld(true);
+         ELF.eye.getWorldPosition(cam.position);
++        if (RIG.eyeT) cam.position.lerp(RIG.eyeT, 0.65 * (1 - RIG.camW));
++        if (!RIG.co) RIG.co = new THREE.Vector3();
++        _ra.subVectors(cam.position, ELF.root.position);
++        if (RIG.coR) RIG.co.lerp(_ra, Math.min(1, dt * 16));
++        else RIG.co.copy(_ra);
++        RIG.coR = true;
++        cam.position.copy(ELF.root.position).add(RIG.co);
+       }
+       cam.rotation.set(P.pitch, P.yaw, 0);
+-      if (ELF.rag && !P.hidden) {
+-        const w = Math.min(1, ELF.rag.a / 1.1);
+-        ELF.body.getWorldQuaternion(_cq);
+-        _cq.multiply(_flipQ);
+-        cam.quaternion.slerp(_cq, w);
+-        cam.position.y = Math.max(cam.position.y, 0.16 + lift);
++      {
++        const rg = RIG.st === "caindo" || RIG.st === "ragdoll",
++          drag = rg && Math.hypot(P.cvx || 0, P.cvz || 0) > 0.15;
++        RIG.camW += ((rg ? (drag ? 0.4 : 1) : 0) - RIG.camW) * Math.min(1, dt * (rg ? 4 : 2.5));
++        if (RIG.camW > 0.005 && !P.hidden) {
++          ELF.head.getWorldQuaternion(_cq);
++          _cq.multiply(_flipQ);
++          RIG.cq.slerp(_cq, Math.min(1, dt * 5));
++          cam.quaternion.slerp(RIG.cq, RIG.camW);
++          cam.position.y = Math.max(cam.position.y, 0.16 + lift);
++        } else RIG.cq.copy(cam.quaternion);
++      }
++      if (RIG.tp && !P.hidden) {
++        const hp = RIG.hip;
++        cam.position.set(hp.x + Math.sin(P.yaw) * 2.1, hp.y + 1.15, hp.z + Math.cos(P.yaw) * 2.1);
++        cam.lookAt(hp.x, hp.y + 0.3, hp.z);
+       }
++      ELF.head.visible = RIG.tp;
+     }
+     flash.intensity = P.dead ? 0 : P.hidden ? 0.35 : P.flash ? 1.7 : 0;
+     env();
+@@ -3769,12 +5537,7 @@
+       if (P.hidden) {
+         const c = P.hidden;
+         P.hidden = null;
+-        P.x = c.ex;
+-        P.z = c.ez;
+-        for (let k = 0; k < 12 && blocked(P.x, P.z, PR, PLAYER); k++) {
+-          P.x = c.ex + Math.sin(k) * k * 0.08;
+-          P.z = c.ez + Math.cos(k) * k * 0.08;
+-        }
++        [P.x, P.z] = coneFreeNear(c.ex, c.ez);
+         $("hide").style.display = "none";
+         noise(0.15, 0.15, 0, 500);
+         return;
+@@ -3839,10 +5602,20 @@
+       }
+     } else if (code === "KeyR") scan(now);
+     else if (code === "KeyX") {
+-      if (!P.hidden && !ELF.rag) {
+-        ragMe(-Math.sin(P.yaw), -Math.cos(P.yaw), 1.4, 0.8);
++      if (!P.hidden && RIG.st === "normal") rigFall(-Math.sin(P.yaw), -Math.cos(P.yaw), 1.6, 1.4, now);
++    } else if (code === "Space") {
++      if (!P.hidden && RIG.st === "normal" && !(P.jy > 0) && !G.term && P.stam > 8) {
++        P.jv = 3.1;
++        P.jy = 0.001;
++        P.stam -= 6;
++        P.crouch = false;
+         P.emote = null;
+       }
++    } else if (code === "F3") {
++      RIG.dbg = !RIG.dbg;
++      if (!RIG.dbg) dbgHide();
++    } else if (code === "F4") {
++      RIG.tp = !RIG.tp;
+     } else if (code === "KeyG" || code === "KeyH") {
+       const e = code === "KeyG" ? "dance" : "point";
+       if (P.hidden) return;
+@@ -3875,8 +5648,29 @@
+       hy = P.hidden ? 0 : wrapA(P.yaw - P.bodyYaw),
+       hp = Math.max(-0.8, Math.min(0.8, -P.pitch * 0.75));
+     ELF.root.visible = !P.hidden;
+-    ELF.root.position.set(P.x, lift, P.z);
++    ELF.root.position.set(P.x, lift + (P.jy || 0), P.z);
+     ELF.root.rotation.set(0, by + Math.PI, 0);
++    const lp =
++      RIG.st === "caindo" || RIG.st === "ragdoll"
++        ? 1
++        : RIG.st === "recuperando"
++          ? Math.max(0, 1 - RIG.t / 1.1)
++          : 0;
++    const asp = Math.hypot(P.vx || 0, P.vz || 0),
++      amv = mv && asp > 0.35;
++    mv = amv;
++    run = run && asp > 2.2;
++    {
++      let th = 0;
++      if (!P.hidden && !P.dead)
++        for (const m of mons)
++          if (m.area === P.where) {
++            const d = Math.hypot(m.x - P.x, m.z - P.z);
++            if (d < 10 && los(P.x, P.z, m.x, m.z)) th = Math.max(th, Math.min(1, (10 - d) / 5));
++          }
++      P.panic = th * (mv ? 1 : 0.6);
++      RIG.panic = run ? th : 0;
++    } // bicho perto: medo   // anima pela velocidade real: empurrando a parede = parado
+     const it = P.inv[P.sel],
+       st = {
+         walk: mv && !run && !P.crouch,
+@@ -3892,9 +5686,18 @@
+         tired: P.tired,
+         emote: P.emote,
+         emoteT: P.emoteT,
++        limp: lp,
++        air: (P.jy || 0) > 0.03,
++        gph: RIG.gaitOn ? RIG.gph : null,
++        panic: P.panic,
+       };
++    RIG.crawlReq = P.crouch && !P.hidden;
++    RIG.wantMove = Math.hypot(P.cvx || 0, P.cvz || 0) > 0.15;
++    RIG.airy = (P.jy || 0) > 0.03;
+     if (mv) P.lastMove = now;
+     animElf(ELF, dt, now, st);
++    if (P.hidden) rigOff(RIG);
++    else rigUpdate(RIG, ELF, dt, now, P.where);
+     eyeBrain(ELF, { x: P.x, z: P.z, where: P.where, id: NET.me, local: true, dead: P.dead }, dt, now, {
+       hurt: now - P.hurtT < 0.6,
+       dance: P.emote === "dance",
+@@ -3908,6 +5711,7 @@
+     ELF.lastLook = ELF.look;
+     DOLL.sniff = ELF.sniff;
+     animElf(DOLL, dt, now, Object.assign({}, st, { inert: ELF.inert }));
++    if (!P.hidden) copyPose(ELF, DOLL);
+     copyEyes(ELF, DOLL);
+   }
+   function renderDoll() {
+@@ -3980,7 +5784,7 @@
+       }
+       return;
+     }
+-    if (/^(Arrow|Space|Tab)/.test(e.code)) e.preventDefault();
++    if (/^(Arrow|Space|Tab|F3|F4)/.test(e.code)) e.preventDefault();
+     if (!keys[e.code]) act(e.code);
+     keys[e.code] = true;
+   });

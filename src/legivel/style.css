@@ -1,0 +1,74 @@
+
+/* VOICE: Natal assombrado num subúrbio, do entardecer ao amanhecer
+   IDEA: a janela do jogo é a escotilha do Trenó-Abóbora do Jack; dentro da caçamba, um computador velho é o manual
+   PICTURE: o próprio jogo em 3D, grande, logo abaixo do título
+   COLOUR and TYPE: violeta-noite, laranja abóbora, verde de terminal; Creepster, Rubik e VT323 só na tela do computador
+   LAYOUT: título curto, jogo em 16:9 ocupando a largura, uma linha de dica embaixo */
+:root{color-scheme:dark;--bg:#110a18;--ink:#f3e9d6;--dim:#a597b6;--or:#ff7a1a;--red:#d42a3c;--term:#7dffb0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#000;overflow:hidden;color:var(--ink);font:16px/1.55 Rubik,system-ui,sans-serif;overflow-x:clip}
+header{padding:22px max(4vw,14px) 10px;max-width:1280px;margin:auto;display:flex;align-items:end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+h1{font:400 clamp(34px,5vw,52px)/1.05 Creepster,cursive;margin:0;color:var(--or);text-shadow:0 0 18px #ff7a1a66;letter-spacing:.02em}
+header p{margin:4px 0 0;color:var(--dim);max-width:60ch}
+.btn{font:600 15px Rubik,sans-serif;background:var(--or);color:#1a0b05;border:0;border-radius:10px;padding:12px 18px;min-height:44px;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid #ffffff33}
+.btn:focus-visible{outline:3px solid #fff;outline-offset:2px}
+
+#game{position:fixed;inset:0;background:#000;overflow:hidden;user-select:none;-webkit-user-select:none}
+#game:fullscreen{border-radius:0;max-height:none;aspect-ratio:auto}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+.hud{position:absolute;pointer-events:none;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000}
+#tl{left:16px;top:12px}#tl b{display:block;font-size:30px;font-weight:800;color:var(--or)}#tl span{font-size:13px;color:var(--dim)}
+#tr{right:16px;top:12px;text-align:right}#tr b{display:block;font-size:22px;font-weight:800}#tr span{font-size:13px;color:var(--dim)}
+#comp{left:50%;top:12px;transform:translateX(-50%);text-align:center;font-size:13px;color:#ffb36b}
+#arrow{width:0;height:0;margin:0 auto 2px;border:9px solid transparent;border-bottom:16px solid var(--or);border-top:0}
+#cross{left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff9;box-shadow:0 0 0 1px #0008}
+#prompt{left:50%;top:calc(50% + 26px);transform:translateX(-50%);font-size:15px;font-weight:600;white-space:nowrap;background:#000b;padding:5px 12px;border-radius:8px;text-align:center}
+#prompt:empty{display:none}#prompt small{display:block;font-weight:400;color:#ffd76a;font-size:13px}
+#bars{left:16px;bottom:14px;width:170px;font-size:12px;color:var(--dim)}
+.bar{height:8px;background:#ffffff22;border-radius:4px;margin:2px 0 7px;overflow:hidden}.bar i{display:block;height:100%;background:#7fe0b0}
+#hp i{background:#e8485a}#stance{font-size:12px;color:#ffd76a}
+#inv{left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:6px;text-align:center}
+.slot{width:clamp(70px,9vw,104px);height:52px;background:#0009;border:2px solid #ffffff30;border-radius:9px;font-size:12px;line-height:1.2;padding:5px 4px;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
+.slot.sel{border-color:var(--or);background:#3a1a08cc}
+#wt{right:16px;bottom:14px;font-size:13px;color:var(--dim);text-align:right}
+#msg{left:50%;top:22%;transform:translateX(-50%);font:400 clamp(20px,2.6vw,30px) Creepster,cursive;color:#ff9a4a;text-align:center;opacity:0;transition:opacity .4s;width:90%}
+#vig{inset:0;background:radial-gradient(ellipse at center,transparent 45%,#c0001888 100%);opacity:0}
+#hurt{inset:0;background:#c00018;opacity:0;transition:opacity .35s}
+#hide{inset:0;background:repeating-linear-gradient(90deg,#000e 0 6%,transparent 6% 11%);display:none}
+#hide span{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);font-weight:600;background:#000c;padding:4px 12px;border-radius:8px}
+#fade{inset:0;background:#000;opacity:0;transition:opacity .22s}
+#hint{left:50%;top:58%;transform:translateX(-50%);font-size:18px;font-weight:600;background:#000c;padding:10px 18px;border-radius:10px;text-align:center}#hint:empty{display:none}
+#doll{right:10px;top:80px;width:clamp(130px,13vw,190px);aspect-ratio:3/4}
+#wave{left:50%;top:50%;width:40px;height:40px;margin:-20px;border-radius:50%;border:2px solid #7dffb0;opacity:0}#wave.go{animation:wave 1s ease-out}@keyframes wave{0%{opacity:.7;transform:scale(1)}100%{opacity:0;transform:scale(30)}}
+#scan{inset:0}.tag{position:absolute;transform:translate(-50%,-100%);background:#0b2a22e0;border:1px solid #7fe0b0;color:#c9ffe8;font-size:13px;padding:3px 9px;border-radius:7px;white-space:nowrap;text-align:center}.tag b{color:#fff}
+#ov{position:absolute;inset:0;background:#0b0610ee;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto}
+#ov.hide,#term.hide{display:none}
+.card{max-width:640px;text-align:center}
+.card h2{font:400 clamp(30px,4.4vw,48px)/1.05 Creepster,cursive;color:var(--or);margin:0 0 12px}
+.card h2.dead{color:var(--red)}
+.card p{margin:0 0 12px;color:#e6dcc9}.card .num{font-size:22px;font-weight:800;color:#ffd76a}
+.card .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:18px}
+#menu{position:absolute;inset:0;z-index:5;display:flex;align-items:center;overflow:auto;padding:clamp(20px,6vw,90px);background:linear-gradient(90deg,#0b0612f2 0,#0b0612c0 45%,#0b061200 80%)}#menu.hide{display:none}
+#game.menu .hud{display:none}
+.mbox{width:min(400px,100%);display:grid;gap:12px;margin:auto 0}.mbox h1{font:400 clamp(38px,min(7vw,10vh),84px)/.95 Creepster,cursive;color:var(--or);margin:0;text-shadow:0 0 24px #ff7a1a66}
+.mbox p{margin:0;color:var(--dim)}.mbox .btn{width:100%;font-size:17px;min-height:52px}.mbox input{font:600 17px Rubik,sans-serif;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid #ffffff33;background:#0f0a16;color:var(--ink);width:100%}
+.mbox .r{display:flex;gap:8px}.mbox .r>*{flex:1}.mbox .r .btn{flex:0 0 auto;width:auto}#mstat{min-height:22px;color:#ffd76a}
+#lcode{font:400 64px/1 Creepster,cursive;color:#fff;letter-spacing:.08em}#lplayers{margin:0;padding-left:20px;font-size:18px;line-height:1.7}.hide{display:none!important}
+#roster{left:16px;top:96px;font-size:13px;line-height:1.6}#roster .talk{color:#7fe0b0}#roster .dead{color:#e8485a;text-decoration:line-through}
+#opt{z-index:6;position:absolute;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;padding:16px}#opt.hide{display:none}
+.panel{width:min(440px,100%);background:#1d1228;border:2px solid #ff7a1a;border-radius:14px;padding:20px 22px;display:grid;gap:12px;font-size:15px}
+.panel h3{margin:0;font:400 30px Creepster,cursive;color:var(--or)}.panel label{display:grid;gap:4px;color:var(--dim)}.panel select,.panel input[type=range]{font:inherit;font-size:16px;min-height:36px;background:#0f0a16;color:var(--ink);border:1px solid #ffffff33;border-radius:8px;padding:4px 8px;width:100%}
+.panel .r{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.panel .chk{display:flex;gap:8px;align-items:center;color:var(--ink)}
+.meter{position:relative;height:14px;background:#ffffff1a;border-radius:7px;overflow:hidden}.meter i{position:absolute;inset:0 auto 0 0;width:0;background:#7fe0b0}.meter b{position:absolute;top:0;bottom:0;width:2px;background:#ff7a1a}
+#mic{right:16px;top:calc(80px + clamp(130px,13vw,190px)*4/3 + 4px);width:clamp(130px,13vw,190px);font-size:12px;color:var(--dim);text-align:center}#mic .meter{height:6px;margin-top:3px}
+#term{position:absolute;inset:0;background:#000c;display:flex;align-items:center;justify-content:center;padding:clamp(10px,3vw,36px)}
+.scr{width:min(860px,100%);height:100%;max-height:560px;background:radial-gradient(ellipse at center,#06251a,#020d08);border:10px solid #2a2a28;border-radius:22px;box-shadow:inset 0 0 60px #000,0 0 0 2px #444;color:var(--term);font:22px/1.25 VT323,monospace;padding:18px 24px;display:flex;flex-direction:column;text-shadow:0 0 6px #2aff8a88;overflow:hidden}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;border-bottom:2px solid #2a8a5a;padding-bottom:8px;margin-bottom:10px}
+.tabs button{font:inherit;background:transparent;color:var(--term);border:2px solid #2a8a5a;border-radius:4px;padding:2px 12px;cursor:pointer;min-height:40px}
+.tabs button.on{background:var(--term);color:#02140b;text-shadow:none}
+#tbody{flex:1;overflow:auto}#tbody p{margin:0 0 10px}#tbody .k{color:#fff}#tbody .lock{opacity:.5}
+#tbody table{border-collapse:collapse}#tbody td{padding:2px 16px 2px 0;vertical-align:top}
+.foot{border-top:2px solid #2a8a5a;padding-top:6px;margin-top:8px;font-size:18px;opacity:.8}
+.small{font-size:13px;color:var(--dim)}
+@media(max-width:600px){#tl b{font-size:22px}#bars{width:110px}#wt{display:none}.slot{height:44px;font-size:10px}.scr{font-size:18px}}

@@ -1,0 +1,2 @@
+sed -e 's#https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js#three.min.js#' -e 's#https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js#peerjs.min.js#' -e 's#^requestAnimationFrame(frame);$#window.D={P,G,NET,onState,remotes,ELF,DOLL,act,addMon,RIG,cam,keys,blocked,T,get mons(){return mons},get houses(){return houses},get interiors(){return interiors}};requestAnimationFrame(frame);#' ../elfos.html > sp.html
+grep -c "window.D=" sp.html

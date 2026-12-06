@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Elfos Demitidos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Creepster&family=Rubik:wght@400;600;800&family=VT323&display=swap" rel="stylesheet">
+<style>/* ver style.css */</style></head><body>
+<main><div id="game" class="menu">
+<canvas id="cv"></canvas>
+<div class="hud" id="vig"></div><div class="hud" id="hurt"></div><div class="hud" id="scan"></div>
+<div class="hud" id="hide"><span>Escondido no armário · [E] sair</span></div>
+<div class="hud" id="tl"><b id="clock">19:00</b><span id="night">Noite 1 de 3</span></div>
+<div class="hud" id="comp"><div id="arrow"></div><span id="cdist">Caçamba</span></div>
+<div class="hud" id="tr"><b id="quota">0 / 300</b><span>cota do Jack</span></div>
+<div class="hud" id="cross"></div><div class="hud" id="prompt"></div>
+<div class="hud" id="bars"><span id="stance">De pé</span><br>Vida<div class="bar" id="hp"><i></i></div>Fôlego<div class="bar" id="sta"><i></i></div></div>
+<div class="hud" id="doll"></div><div class="hud" id="inv"></div><div class="hud" id="wt">0 kg</div>
+<div class="hud" id="msg"></div><div class="hud" id="wave"></div><div class="hud" id="hint"></div><div class="hud" id="fade"></div>
+<div class="hud" id="mic" style="display:none">microfone<div class="meter"><i id="micHud"></i></div></div>
+<div class="hud" id="roster"></div>
+<div id="menu"><div class="mbox" id="mmain"><h1>Elfos Demitidos</h1><p>Demitidos pelo Papai Noel, contratados pelo Jack O'Lantern.</p>
+<label class="small">Seu apelido<input id="mname" maxlength="16" autocomplete="off"></label>
+<button class="btn" id="msolo">Jogar sozinho</button><button class="btn" id="mhost">Criar partida</button>
+<div class="r"><input id="mcode" placeholder="Código" maxlength="6" autocomplete="off"><button class="btn ghost" id="mjoin">Entrar</button></div>
+<button class="btn ghost" id="mmic">Microfone</button><div id="mstat" class="small"></div></div>
+<div class="mbox hide" id="mlobby"><p>Código da partida</p><div class="r" style="align-items:center"><div id="lcode">-----</div><button class="btn ghost" id="lcopy">Copiar</button></div>
+<p>Elfos na caçamba (até 4)</p><ul id="lplayers"></ul><button class="btn" id="lstart">Começar a noite</button><p id="lwait" class="hide">Esperando o anfitrião começar…</p>
+<button class="btn ghost" id="lback">Sair</button><div id="mstat2" class="small"></div></div></div>
+<div id="opt" class="hide"><div class="panel"><h3>Microfone</h3><div class="r"><button class="btn" id="micOn">Ativar microfone</button><span id="micSt" class="small">desligado</span></div>
+<label>Dispositivo<select id="micDev"><option value="">Padrão do sistema</option></select></label>
+<label>Modo<select id="micMode"><option value="open">Sempre aberto</option><option value="ptt">Apertar pra falar (segure V)</option></select></label>
+<label>Sensibilidade (a voz só conta acima da marca laranja)<input type="range" id="micThr" min="2" max="80" value="18"></label>
+<label>Ganho<input type="range" id="micGain" min="50" max="400" value="150"></label>
+<div class="meter"><i id="micBar"></i><b id="micMark"></b></div>
+<label class="chk"><input type="checkbox" id="micNs" checked> Supressão de ruído do navegador (desligue se cortar sua voz)</label>
+<label class="chk"><input type="checkbox" id="micHear" checked> Inimigos ouvem sua voz</label>
+<label>Volume das vozes dos outros<input type="range" id="voiceVol" min="0" max="200" value="100"></label>
+<div class="r"><button class="btn ghost" id="optClose">Fechar [O]</button></div></div></div>
+<div id="term" class="hide"><div class="scr"><div class="tabs" id="tabs"></div><div id="tbody"></div><div class="foot">[1] [2] [3] trocam de aba · [Esc] ou [E] desliga o computador</div></div></div>
+<div id="ov"></div>
+</div></main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>/* ver game.js */</script></body></html>
